@@ -1,0 +1,301 @@
+// V2
+// 基于 TradingView/ZigZag/9 库（MPL 2.0, © TradingView）内联修改：新增「枢轴来源」收盘价 / 最高最低
+//@version=6
+indicator("Zigzag", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+// 提示
+string TT_D = (
+    "确认一个枢轴点所需的总K线数。"
+    + "左右两侧所需K线数各为该值的一半（向下取整）。"
+)
+string TT_P = (
+    "勾选后，指标会在实时K线上寻找尚未确认的预测枢轴。"
+    + "找到有效预测后，Zigzag 立即更新结构，并用临时虚线显示预测点。\n\n"
+    + "不勾选时，Zigzag 只在新枢轴确认后才更新结构，不寻找也不显示预测枢轴。"
+)
+
+// 输入
+string srcInput       = input.string("收盘价", "枢轴来源", ["收盘价", "最高/最低"])
+float  deviationInput = input.float(5.0, "逆转价格偏差(%)", 0.00001, 100.0, 0.5, "0.00001 - 100")
+int    depthInput     = input.int(10, "枢轴腿", 2, tooltip = TT_D)
+color  lineColorInput = input(#2962FF, "线条颜色", display = display.none)
+bool   projectInput   = input(true, "计算预测枢轴", tooltip = TT_P, display = display.none)
+bool   showPriceInput = input(true, "显示反转价格", display = display.none)
+bool   showVolInput   = input(true, "显示累计交易量", display = display.none)
+bool   showChgInput   = input(true, "显示反转价格变化", inline = "priceRev", display = display.none)
+string priceDiffInput = input.string("绝对值", "", ["绝对值", "百分比"], inline = "priceRev", display = display.none, active = showChgInput)
+
+// ===== Zigzag 库逻辑（来自 TradingView/ZigZag/9） =====
+type Settings
+    float  devThreshold               = 5.0
+    int    depth                      = 10
+    color  lineColor                  = #2962FF
+    bool   projectionPivots           = true
+    bool   displayReversalPrice       = true
+    bool   displayCumulativeVolume    = true
+    bool   displayReversalPriceChange = true
+    string differencePriceMode        = "绝对值"
+    bool   draw                       = true
+    bool   allowZigZagOnOneBar        = true
+type Pivot
+    line        ln
+    label       lb
+    bool        isHigh 
+    float       vol
+    chart.point start
+    chart.point end
+type ZigZag
+    Settings     settings
+    array<Pivot> pivots
+    float        sumVol     = 0
+    Pivot        projection = na
+findPivotPoint(series float source, series int depth, simple bool isHigh) =>
+    float pivotPrice = nz(source[depth])
+    if depth == 0
+        chart.point.new(time, bar_index, pivotPrice)
+    else if depth * 2 <= bar_index
+        bool isFound = true
+        for i = 0 to depth - 1
+            if (isHigh and source[i] > pivotPrice) or (not isHigh and source[i] < pivotPrice)
+                isFound := false
+                break
+        for i = depth + 1 to 2 * depth
+            if (isHigh and source[i] >= pivotPrice) or (not isHigh and source[i] <= pivotPrice)
+                isFound := false
+                break
+        if isFound
+            chart.point.new(time[depth], bar_index[depth], pivotPrice)
+calcDev(series float start, series float end) =>
+    float result = 100 * (end - start) / math.abs(start)
+priceRotationDiff(series float start, series float end, Settings settings) =>
+    float  diff    = end - start
+    string sign    = math.sign(diff) > 0 ? "+" : ""
+    string diffStr = switch settings.differencePriceMode 
+        "绝对值" => str.tostring(diff, format.mintick)  
+        =>            str.tostring(diff * 100 / start, format.percent)
+    string result  = str.format("({0}{1})", sign, diffStr) 
+priceRotationAggregate(series float start, series float end, series float vol, Settings settings) =>
+    string result = ""
+    if settings.displayReversalPrice
+        result += str.tostring(end, format.mintick) + " "
+    if settings.displayReversalPriceChange
+        result += priceRotationDiff(start, end, settings) + " "
+    if settings.displayCumulativeVolume
+        result += "\n" + str.tostring(vol, format.volume)
+    result
+makePivotLabel(series bool isHigh, chart.point point, Settings settings) =>
+    if settings.displayReversalPrice or settings.displayReversalPriceChange or settings.displayCumulativeVolume
+        [yloc, txtColor] = switch 
+            isHigh => [yloc.abovebar, color.green]
+            =>        [yloc.belowbar, color.red]
+        label.new(point, style = label.style_none, xloc = xloc.bar_time, yloc = yloc, textcolor = txtColor)
+method updatePivot(Pivot this, chart.point end, series float vol, Settings settings) =>
+    this.end := end
+    this.vol := vol
+    if not na(this.lb)
+        this.lb.set_point(this.end)
+        this.lb.set_text(priceRotationAggregate(this.start.price, this.end.price, this.vol, settings))
+    this.ln.set_second_point(this.end)
+newPivot(
+    chart.point start, chart.point end, series float vol, series bool isHigh, Settings settings
+) =>
+    Pivot p = Pivot.new(na, na, isHigh, vol, start, end)
+    if settings.draw
+        p.ln := line.new(start, end, xloc = xloc.bar_time, color = settings.lineColor, width = 2)
+        p.lb := makePivotLabel(isHigh, end, settings)
+    p.updatePivot(end, vol, settings)
+    p
+method delete(Pivot this) =>
+    if not na(this.ln)
+        this.ln.delete()
+    if not na(this.lb)
+        this.lb.delete()
+method isMorePrice(Pivot this, chart.point point) => 
+    int m = this.isHigh ? 1 : -1
+    bool result = point.price * m > this.end.price * m
+method lastPivot(ZigZag this) =>
+    Pivot result = this.pivots.size() > 0 ? this.pivots.last() : na
+method updateLastPivot(ZigZag this, chart.point point) =>
+    Pivot lastPivot = this.lastPivot()
+    if this.pivots.size() == 1
+        lastPivot.start := point
+        if this.settings.draw
+            lastPivot.ln.set_first_point(point)
+    lastPivot.updatePivot(point, lastPivot.vol + this.sumVol, this.settings)
+    this.sumVol := 0
+method newPivotFound(ZigZag this, Pivot new) =>
+    this.pivots.push(new)
+    this.sumVol := 0
+method newPivotPointFound(ZigZag this, simple bool isHigh, chart.point point) =>
+    bool result = false
+    Pivot lastPivot = this.lastPivot()
+    if not na(lastPivot)
+        if lastPivot.isHigh == isHigh 
+            if lastPivot.isMorePrice(point)
+                this.updateLastPivot(point)
+                result := true
+        else
+            float dev = calcDev(lastPivot.end.price, point.price)
+            if not lastPivot.isHigh and dev >= this.settings.devThreshold or 
+                 lastPivot.isHigh and dev <= -1 * this.settings.devThreshold
+                newPivotFound(this, newPivot(lastPivot.end, point, this.sumVol, isHigh, this.settings))
+                result := true
+    else
+        this.newPivotFound(newPivot(point, point, this.sumVol, isHigh, this.settings))
+        result := true
+    result
+method tryFindPivot(
+    ZigZag this, series float source, simple bool isHigh, series int depth, series bool registerPivot = true
+) =>
+    chart.point point = findPivotPoint(source, depth, isHigh)
+    bool result = not na(point) and registerPivot ? this.newPivotPointFound(isHigh, point) : false
+method popLastPivot(ZigZag this) =>
+    if this.pivots.size() > 0
+        Pivot p = this.pivots.pop()
+        p.delete()
+findProjectionPivot(
+    series bool isHigh, series int depth, chart.point lastPivotEnd, series float devThreshold, array<float> prices,
+    array<int> times
+) =>
+    chart.point result = na
+    int n = prices.size()
+    if n > 0
+        array<float> slice = prices.slice(0, bar_index - lastPivotEnd.index)
+        float extreme = isHigh ? slice.max() : slice.min()
+        int ind = slice.indexof(extreme)
+        int dir = isHigh ? 1 : -1
+        bool valid = ind + depth < n and dir * calcDev(lastPivotEnd.price, extreme) >= devThreshold
+        if valid
+            for i = 1 to depth
+                int lIndex = ind + i
+                float v = prices.get(lIndex)
+                if (isHigh and v >= extreme) or (not isHigh and v <= extreme)
+                    valid := false
+                    break
+        if valid
+            result := chart.point.new(times.get(ind), bar_index - ind, extreme)
+        else
+            for i = bar_index to lastPivotEnd.index + 1
+                if i == ind
+                    continue
+                int pIndex = bar_index - i
+                if pIndex < 0 or pIndex >= n or pIndex + depth >= n
+                    continue
+                float candidate = prices.get(pIndex)
+                if dir * calcDev(lastPivotEnd.price, candidate) < devThreshold
+                    continue
+                bool okRight = true
+                if pIndex > 0
+                    for j = 1 to math.min(depth, pIndex)
+                        int rIndex = pIndex - j
+                        float v = prices.get(rIndex)
+                        if (isHigh and v > candidate) or (not isHigh and v < candidate)
+                            okRight := false
+                            break
+                if not okRight
+                    continue
+                bool okLeft = true
+                for j = 1 to depth
+                    int lIndex = pIndex + j
+                    float v = prices.get(lIndex)
+                    if (isHigh and v >= candidate) or (not isHigh and v <= candidate)
+                        okLeft := false
+                        break
+                if not okLeft
+                    continue
+                if na(result) or (isHigh and result.price < candidate) or (not isHigh and result.price > candidate)
+                    result := chart.point.new(times.get(pIndex), i, candidate)
+                    if candidate == extreme
+                        break
+    result
+method updateProjectionPivot(ZigZag this, chart.point projectionPoint, series bool isHigh, series float projVol) =>
+    if this.settings.projectionPivots
+        Pivot last = this.lastPivot()
+        this.projection := newPivot(last.end, projectionPoint, projVol, isHigh, this.settings)
+        this.projection.ln.set_style(line.style_dashed)
+        this.pivots.push(this.projection)
+method update(ZigZag this, series float hiSrc, series float loSrc) =>
+    var array<float> highs = array.new<float>(), highs.unshift(hiSrc)
+    var array<float> lows  = array.new<float>(), lows.unshift(loSrc)
+    var array<int>   times = array.new<int>(),   times.unshift(time)
+    var array<float> cVols = array.new<float>(), cVols.unshift(ta.cum(volume))
+    var int maxSize = 0
+    int depth = math.max(2, math.floor(this.settings.depth / 2))
+    if not na(this.projection)
+        this.popLastPivot()
+        this.projection := na
+    this.sumVol += nz(volume[depth])
+    int size = this.pivots.size()
+    maxSize := math.max(maxSize, size)
+    bool newHigh = this.tryFindPivot(hiSrc, true, depth)
+    bool newLow  = this.tryFindPivot(loSrc, false, depth, this.settings.allowZigZagOnOneBar or not newHigh)
+    bool invalidated = false
+    float threshold = this.settings.devThreshold
+    var Pivot removed = na
+    var chart.point prevProjection = na
+    if this.settings.projectionPivots and barstate.islast
+        if not (newHigh or newLow)
+            Pivot last = this.lastPivot()
+            if not na(last) and na(prevProjection)
+                float extreme = switch
+                    last.isHigh => barstate.ishistory[1] ? highs.slice(0, bar_index - last.end.index).max() : hiSrc
+                    => barstate.ishistory[1] ? lows.slice(0, bar_index - last.end.index).min() : loSrc
+                if size == maxSize and isMorePrice(last, chart.point.now(extreme))
+                    this.sumVol += last.vol
+                    removed := last
+                    this.popLastPivot()
+                    invalidated := true
+                    last := this.lastPivot()
+            if not na(last)
+                bool nextIsHigh = not last.isHigh
+                chart.point projectionPoint = findProjectionPivot(
+                    nextIsHigh, depth, last.end, threshold, nextIsHigh ? highs : lows, times
+                )
+                if not na(projectionPoint)
+                    int startOff  = bar_index - last.end.index
+                    int endOff    = bar_index - projectionPoint.index
+                    float projVol = cVols.get(endOff) - cVols.get(startOff) 
+                    this.updateProjectionPivot(projectionPoint, nextIsHigh, projVol)            
+                if not na(removed)
+                    bool checkHigh = not removed.isHigh
+                    chart.point revProjection = findProjectionPivot(
+                        checkHigh, depth, removed.end, threshold, checkHigh ? highs : lows, times
+                    )
+                    if not na(revProjection) and not na(projectionPoint) and projectionPoint.index < revProjection.index
+                        revProjection := na
+                    if not na(revProjection)
+                        if not na(this.projection)
+                            this.popLastPivot()
+                            this.projection := na
+                        Pivot rev = newPivot(removed.start, removed.end, removed.vol, removed.isHigh, this.settings)
+                        this.sumVol -= rev.vol
+                        switch
+                            rev.isHigh => newHigh := true
+                            => newLow := true
+                        this.pivots.push(rev)
+                        removed := na
+                        int startOff  = bar_index - rev.end.index
+                        int endOff    = bar_index - revProjection.index
+                        float projVol = cVols.get(endOff) - cVols.get(startOff) 
+                        this.updateProjectionPivot(revProjection, checkHigh, projVol)
+                prevProjection := projectionPoint
+        else
+            prevProjection := na
+            removed := na       
+    bool result = invalidated or newHigh or newLow
+newInstance(Settings settings = na) =>
+    ZigZag result = ZigZag.new(na(settings) ? Settings.new() : settings, array.new<Pivot>())
+
+// ===== 主体 =====
+bool  useClose = srcInput == "收盘价"
+float hiSrc    = useClose ? close : high
+float loSrc    = useClose ? close : low
+
+var zigZag = newInstance(
+    Settings.new(
+        deviationInput, depthInput, lineColorInput, projectInput, 
+        showPriceInput, showVolInput, showChgInput, priceDiffInput, true
+    )
+)
+
+zigZag.update(hiSrc, loSrc)
