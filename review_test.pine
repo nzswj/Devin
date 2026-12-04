@@ -1,0 +1,4 @@
+//@version=6
+indicator("Review test", overlay=true)
+length = input.int(0, "Length")
+plot(ta.sma(close, length))
