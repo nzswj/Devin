@@ -9,7 +9,9 @@ requires-python = ">=3.10"
 dependencies = ["numpy", "pandas", "scipy"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pandas>=2", "pyarrow"]
+intraday = ["pandas>=2", "pyarrow"]
+databento = ["databento", "pandas>=2", "pyarrow"]
 
 [tool.setuptools.packages.find]
 include = ["mnq_factory*"]

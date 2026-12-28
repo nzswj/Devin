@@ -13,16 +13,31 @@ MNQ_LAUNCH = pd.Timestamp("2019-05-06")
 OHLC = ["open", "high", "low", "close"]
 
 
+def session_dates(bars: pd.DataFrame) -> pd.DatetimeIndex:
+    if "session" in bars:
+        return pd.DatetimeIndex(bars["session"], name="date")
+    return bars.index
+
+
 def validate_bars(bars: pd.DataFrame) -> None:
+    intraday = "session" in bars
     if (
         bars.empty
         or not isinstance(bars.index, pd.DatetimeIndex)
-        or bars.index.tz is not None
-        or not bars.index.equals(bars.index.normalize())
         or bars.index.hasnans
         or not bars.index.is_unique
         or not bars.index.is_monotonic_increasing
     ):
+        kind = "intraday timestamps" if intraday else "daily dates"
+        raise ValueError(f"expected nonempty bars with unique ascending {kind}")
+    if intraday:
+        sessions = session_dates(bars)
+        if (
+            bars.index.tz is None or sessions.tz is not None or sessions.hasnans
+            or not sessions.equals(sessions.normalize()) or not sessions.is_monotonic_increasing
+        ):
+            raise ValueError("intraday bars require timezone-aware timestamps and ascending session dates")
+    elif bars.index.tz is not None or not bars.index.equals(bars.index.normalize()):
         raise ValueError("expected nonempty bars with unique ascending daily dates")
     prices = bars[OHLC]
     if prices.isna().any().any() or not np.isfinite(prices).all().all() or (prices <= 0).any().any():

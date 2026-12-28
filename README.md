@@ -21,11 +21,16 @@ and roll fills/costs are not modeled. Proxy volume is NQ volume, not MNQ volume.
 Date-keyed CSVs are cached locally by default; use `--no-cache` to refresh without
 reading or writing the cache.
 
+For intraday backtests, use `--timeframe 15m`, `60m`, or `4h` and choose
+`--provider local` or `--provider databento`. See the
+[intraday data guide](mnq_factory/DATA_SOURCES.md) for setup, file formats and
+limitations on using raw continuous-contract scores for acceptance.
+
 ## Plug in a strategy
 
 Subclass `mnq_factory.strategy.Strategy` in any importable module; no changes to
 the factory are needed. Supply a name, the default parameter mapping, the primary
-parameter names, and a method that returns aligned close-of-day position targets.
+parameter names, and a method that returns aligned close-of-bar position targets.
 Keep each target causal and do not mutate the bars. For example:
 
 ```python
