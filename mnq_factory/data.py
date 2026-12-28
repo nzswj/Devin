@@ -25,7 +25,7 @@ def validate_bars(bars: pd.DataFrame) -> None:
     ):
         raise ValueError("expected nonempty bars with unique ascending daily dates")
     prices = bars[OHLC]
-    if not np.isfinite(prices).all().all() or (prices <= 0).any().any():
+    if prices.isna().any().any() or not np.isfinite(prices).all().all() or (prices <= 0).any().any():
         raise ValueError("OHLC prices must be finite and positive")
     if (
         (prices["high"] < prices[["open", "close", "low"]].max(axis=1)).any()

@@ -27,3 +27,12 @@ def test_empty_or_bad_history_is_rejected(bars):
         data.validate_bars(bars.assign(high=1))
     with pytest.raises(ValueError, match="start <= end"):
         data.fetch_bars(date(2020, 1, 3), date(2020, 1, 2))
+
+
+@pytest.mark.parametrize("column", ["open", "high", "low", "close"])
+def test_missing_nullable_ohlc_price_is_rejected(bars, column):
+    bars = bars.astype(dict.fromkeys(("open", "high", "low", "close"), "Float64"))
+    data.validate_bars(bars)
+    bars.loc[bars.index[0], column] = pd.NA
+    with pytest.raises(ValueError, match="finite and positive"):
+        data.validate_bars(bars)
