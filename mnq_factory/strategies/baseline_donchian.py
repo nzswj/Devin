@@ -15,7 +15,7 @@ class BaselineDonchian(Strategy):
         entry = int(params["breakout"])
         exit_window = int(params["exit"])
         ema_window = int(params["ema"])
-        close = bars["close"]
+        close = bars["close"].astype(float)
         ema = close.ewm(span=ema_window, min_periods=ema_window, adjust=False).mean()
         high = bars["high"].shift()
         low = bars["low"].shift()
