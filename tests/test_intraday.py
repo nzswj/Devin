@@ -75,6 +75,17 @@ def test_local_csv_normalizes_mixed_dst_offset_formats(tmp_path):
     assert bars.session.dt.strftime("%F").tolist() == ["2022-01-03"] * 2 + ["2022-07-11"] * 4
 
 
+def test_local_csv_normalizes_hour_only_offsets(tmp_path):
+    path = tmp_path / "hour-only.csv"
+    minute_history([
+        "2022-01-02T18-05", "2022-07-10T18:00:00-04",
+        "2022-07-11T00Z",
+    ]).to_csv(path, index=False)
+    bars = fetch_intraday(LocalFileProvider(path), date(2022, 1, 1), date(2022, 7, 11), "60m")
+    assert bars.index.strftime("%m-%d %H:%M").tolist() == ["01-02 23:00", "07-10 22:00", "07-11 00:00"]
+    assert bars.session.dt.strftime("%F").tolist() == ["2022-01-03", "2022-07-11", "2022-07-11"]
+
+
 def test_preaggregated_and_invalid_input(tmp_path):
     path = tmp_path / "pre.csv"
     raw = minute_history(["2022-03-13T18:00:00-04:00", "2022-03-13T19:00:00-04:00"])

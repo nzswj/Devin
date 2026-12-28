@@ -158,7 +158,7 @@ def _timestamps(values, timezone: str) -> pd.DatetimeIndex:
         else:
             strings = pd.Series(values, dtype="string").str.strip()
             aware = strings.str.contains(
-                r"[T ]\d{2}:?\d{2}(?::?\d{2}(?:[.,]\d+)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)$",
+                r"[T ]\d{2}(?::?\d{2}(?::?\d{2}(?:[.,]\d+)?)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)$",
                 case=False, na=False,
             )
             if aware.any() and not aware.all():
