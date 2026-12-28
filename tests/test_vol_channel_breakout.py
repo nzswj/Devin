@@ -19,12 +19,12 @@ def make_session(day, rows):
     ]
 
 
-def make_bars(*sessions, warmup=50, prior_close=100):
+def make_bars(*sessions, warmup=50, prior_close=100, dates=SESSIONS):
     rows = []
-    for i, day in enumerate(SESSIONS[:warmup]):
+    for i, day in enumerate(dates[:warmup]):
         close = prior_close if i == warmup - 1 else 100
         rows.extend(make_session(day, [("09:30", 100, 105, 95, close)]))
-    for day, session in zip(SESSIONS[warmup:], sessions):
+    for day, session in zip(dates[warmup:], sessions):
         rows.extend(make_session(day, session))
     bars = pd.DataFrame(
         rows, columns=["timestamp", "session", "open", "high", "low", "close", "volume"],
@@ -103,6 +103,15 @@ def test_entry_window_and_forced_flat_fill_in_et_across_dst():
 
 
 @pytest.mark.parametrize(("early_date", "next_date"), [
+    ("2024-01-15", "2024-01-16"),  # MLK Day
+    ("2024-02-19", "2024-02-20"),  # Presidents' Day
+    ("2024-05-27", "2024-05-28"),  # Memorial Day
+    ("2022-06-20", "2022-06-21"),  # Juneteenth observed
+    ("2024-06-19", "2024-06-20"),  # Juneteenth
+    ("2021-07-05", "2021-07-06"),  # Independence Day observed
+    ("2024-07-04", "2024-07-05"),  # Independence Day
+    ("2024-09-02", "2024-09-03"),  # Labor Day
+    ("2022-11-24", "2022-11-25"),  # Thanksgiving Day
     ("2022-11-25", "2022-11-28"),
     ("2024-07-03", "2024-07-05"),
     ("2024-12-24", "2024-12-26"),
@@ -110,7 +119,8 @@ def test_entry_window_and_forced_flat_fill_in_et_across_dst():
 @pytest.mark.parametrize("enter_before_cutoff", [True, False])
 def test_early_close_flattens_and_rejects_late_entries_causally(early_date, next_date, enter_before_cutoff):
     pre_cutoff_close = 107 if enter_before_cutoff else 100
-    warmup = make_bars(warmup=14)
+    warmup_dates = pd.bdate_range(end=pd.Timestamp(early_date) - pd.offsets.BDay(), periods=14)
+    warmup = make_bars(warmup=14, dates=warmup_dates)
     early = make_session(pd.Timestamp(early_date), [
         ("09:30", 100, 101, 100, 100),
         ("11:45", 100, pre_cutoff_close, 100, pre_cutoff_close),

@@ -3,14 +3,13 @@
 Bars are start-stamped. Stops and targets are checked against bar extremes
 and request a next-open exit, not a fill at the threshold. The 15:30 ET bar
 requests a flat position at the 15:45 ET open on a regular session; there is
-no 15:55 timestamp. For the scheduled 13:00 ET closes around Independence
-Day, Thanksgiving and Christmas, entries stop at noon and the 12:30 ET bar
-requests a 12:45 ET exit. If a bar is missing, the engine fills at the next
-available open instead.
+no 15:55 timestamp. For scheduled CME Equity Index 13:00 ET holiday halts,
+entries stop at noon and the 12:30 ET bar requests a 12:45 ET exit.
+If a bar is missing, the engine fills at the next available open instead.
 """
 
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, timedelta
 import math
 
 import pandas as pd
@@ -27,11 +26,24 @@ EARLY_ENTRY_CUTOFF = 12 * 60
 EARLY_FLAT_SIGNAL = 12 * 60 + 30
 
 
+def _observed_weekday(holiday: date) -> date:
+    return holiday + timedelta(days={5: -1, 6: 1}.get(holiday.weekday(), 0))
+
+
 def _is_early_close(day: date) -> bool:
-    weekday = day.weekday()
-    return (
-        (weekday < 5 and (day.month, day.day) in ((7, 3), (12, 24)))
-        or (weekday == 4 and day.month == 11 and 23 <= day.day <= 29)
+    year, month, day_of_month, weekday = day.year, day.month, day.day, day.weekday()
+    if month == 7:
+        return (day_of_month == 3 and weekday < 5) or day == _observed_weekday(date(year, 7, 4))
+    if month == 6:
+        return year >= 2022 and day == _observed_weekday(date(year, 6, 19))
+    if month == 11:
+        return (weekday == 3 and 22 <= day_of_month <= 28) or (weekday == 4 and 23 <= day_of_month <= 29)
+    if month == 12:
+        return day_of_month == 24 and weekday < 5
+    return weekday == 0 and (
+        (month in (1, 2) and 15 <= day_of_month <= 21)
+        or (month == 5 and day_of_month >= 25)
+        or (month == 9 and day_of_month <= 7)
     )
 
 
