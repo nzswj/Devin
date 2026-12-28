@@ -3,11 +3,14 @@
 Bars are start-stamped. Stops and targets are checked against bar extremes
 and request a next-open exit, not a fill at the threshold. The 15:30 ET bar
 requests a flat position at the 15:45 ET open on a regular session; there is
-no 15:55 timestamp. If a bar is missing, the engine fills at the next
+no 15:55 timestamp. For the scheduled 13:00 ET closes around Independence
+Day, Thanksgiving and Christmas, entries stop at noon and the 12:30 ET bar
+requests a 12:45 ET exit. If a bar is missing, the engine fills at the next
 available open instead.
 """
 
 from collections.abc import Mapping
+from datetime import date
 import math
 
 import pandas as pd
@@ -20,6 +23,16 @@ from ..strategy import Strategy, register_strategy
 RTH_OPEN = 9 * 60 + 30
 ENTRY_CUTOFF = 15 * 60
 FLAT_SIGNAL = 15 * 60 + 30
+EARLY_ENTRY_CUTOFF = 12 * 60
+EARLY_FLAT_SIGNAL = 12 * 60 + 30
+
+
+def _is_early_close(day: date) -> bool:
+    weekday = day.weekday()
+    return (
+        (weekday < 5 and (day.month, day.day) in ((7, 3), (12, 24)))
+        or (weekday == 4 and day.month == 11 and 23 <= day.day <= 29)
+    )
 
 
 def _prior_daily(bars: pd.DataFrame, atr_window: int, ema_window: int) -> pd.DataFrame:
@@ -87,10 +100,15 @@ class VolChannelBreakout(Strategy):
             new_session = day != session
             if new_session:
                 session, day_open = day, None
-            if RTH_OPEN <= minute < ENTRY_CUTOFF and day_open is None:
+                if _is_early_close(day.date()):
+                    entry_cutoff, flat_signal = EARLY_ENTRY_CUTOFF, EARLY_FLAT_SIGNAL
+                else:
+                    entry_cutoff, flat_signal = ENTRY_CUTOFF, FLAT_SIGNAL
+            in_entry_window = RTH_OPEN <= minute < entry_cutoff
+            if in_entry_window and day_open is None:
                 day_open = opening
 
-            if minute >= FLAT_SIGNAL or (new_session and position):
+            if minute >= flat_signal or (new_session and position):
                 position = 0
                 entry_price = None
             elif position:
@@ -109,7 +127,7 @@ class VolChannelBreakout(Strategy):
                 if exit_position:
                     position = 0
                     entry_price = None
-            elif RTH_OPEN <= minute < ENTRY_CUTOFF and atr > 0:
+            elif in_entry_window and atr > 0:
                 if close > day_open + k_long * atr and (not use_filter or prev_close > ema):
                     position = 1
                 elif close < day_open - k_short * atr and (not use_filter or prev_close < ema):

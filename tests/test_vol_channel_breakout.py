@@ -102,6 +102,47 @@ def test_entry_window_and_forced_flat_fill_in_et_across_dst():
     assert trades.exit_price.tolist() == [110]
 
 
+@pytest.mark.parametrize(("early_date", "next_date"), [
+    ("2022-11-25", "2022-11-28"),
+    ("2024-07-03", "2024-07-05"),
+    ("2024-12-24", "2024-12-26"),
+])
+@pytest.mark.parametrize("enter_before_cutoff", [True, False])
+def test_early_close_flattens_and_rejects_late_entries_causally(early_date, next_date, enter_before_cutoff):
+    pre_cutoff_close = 107 if enter_before_cutoff else 100
+    warmup = make_bars(warmup=14)
+    early = make_session(pd.Timestamp(early_date), [
+        ("09:30", 100, 101, 100, 100),
+        ("11:45", 100, pre_cutoff_close, 100, pre_cutoff_close),
+        ("12:00", pre_cutoff_close, 107, pre_cutoff_close, 107),
+        ("12:15", 107, 108, 107, 108),
+        ("12:30", 108, 109, 108, 108),
+        ("12:45", 109, 110, 109, 109),
+    ])
+    reopened = make_session(pd.Timestamp(next_date), [
+        ("09:30", 109, 110, 109, 109),
+        ("09:45", 109, 110, 109, 109),
+    ])
+    holiday_bars = pd.DataFrame(early + reopened, columns=["timestamp", *warmup.columns])
+    bars = pd.concat([warmup, holiday_bars.set_index("timestamp")])
+
+    targets = signals(bars, use_daily_ema_filter=0)
+    active = int(enter_before_cutoff)
+    assert targets.iloc[len(warmup):].tolist() == [0, active, active, active, 0, 0, 0, 0]
+    for k in range(len(warmup) + 1, len(bars)):
+        pd.testing.assert_series_equal(
+            signals(bars.iloc[:k], use_daily_ema_filter=0), targets.iloc[:k],
+        )
+
+    trades = backtest(bars, targets).trades
+    assert len(trades) == active
+    if enter_before_cutoff:
+        trade = trades.iloc[0]
+        assert trade.entry_date == early[2][0]  # 12:00 ET
+        assert trade.exit_date == early[-1][0]  # 12:45 ET
+        assert trade.exit_price == 109
+
+
 @pytest.mark.parametrize(("side", "opening", "breakout", "high", "low"), [
     (1, 120, 107, 121, 110),  # stop only
     (1, 120, 107, 140, 119),  # target only
