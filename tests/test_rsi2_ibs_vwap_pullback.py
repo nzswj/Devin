@@ -175,6 +175,15 @@ def test_rejects_the_wrong_bar_type(strategy, bars):
         strategy.generate_signals(bars, strategy.default_params)
 
 
+@pytest.mark.parametrize("timeframe", ["15m", "4h", None])
+def test_hourly_strategy_rejects_other_intraday_timeframes(timeframe):
+    bars = intraday_bars(["2022-01-03 10:00"], ["2022-01-03"])
+    bars.attrs = {} if timeframe is None else {"timeframe": timeframe}
+    strategy = Rsi2IbsVwapPullback()
+    with pytest.raises(ValueError, match="requires 60m bars"):
+        strategy.generate_signals(bars, strategy.default_params)
+
+
 def test_every_grid_trial_counts_toward_n():
     strategy = Rsi2IbsVwapPullbackDaily()
     variants = parameter_variants(strategy.default_params, strategy.primary_params)

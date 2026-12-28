@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ..data import session_dates
-from ..intraday import EXCHANGE_TZ, MINUTES
+from ..intraday import EXCHANGE_TZ
 from ..strategy import Strategy, register_strategy
 
 
@@ -56,13 +56,14 @@ class Rsi2IbsVwapPullback(Strategy):
         """Whether each bar is scheduled to be its session's last, known from its own timestamp."""
         if not self.intraday:
             return np.ones(len(bars), dtype=bool)
-        length = pd.Timedelta(minutes=MINUTES[bars.attrs["timeframe"]])
         session_end = (session_dates(bars) + pd.Timedelta(hours=17)).tz_localize(EXCHANGE_TZ)
-        return np.asarray(bars.index + length >= session_end)
+        return np.asarray(bars.index + pd.Timedelta(hours=1) >= session_end)
 
     def generate_signals(self, bars: pd.DataFrame, params: Mapping[str, int | float]) -> pd.Series:
         if ("session" in bars) != self.intraday:
             raise ValueError(f"{self.name} requires {'intraday' if self.intraday else 'daily'} bars")
+        if self.intraday and bars.attrs.get("timeframe") != "60m":
+            raise ValueError(f"{self.name} requires 60m bars")
         data = self.indicators(bars, params)
         close = bars["close"].astype(float)
         high = bars["high"].astype(float)
