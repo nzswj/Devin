@@ -1,0 +1,60 @@
+import argparse
+from datetime import date
+import json
+from pathlib import Path
+
+from .backtest import Costs
+from .data import fetch_bars
+from .scorecard import QCReproduction, score
+from .strategies import BaselineDonchian
+from .strategy import get_strategy, load_strategy
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Score a fixed one-contract MNQ strategy.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--strategy", help="registered strategy name (default: baseline_donchian)")
+    selection.add_argument("--strategy-spec", help="external plugin module:ClassName")
+    parser.add_argument("--start", type=date.fromisoformat, default=date(2016, 1, 1),
+                        help="start date at a calendar year boundary (default: 2016-01-01)")
+    parser.add_argument("--end", type=date.fromisoformat, default=date(2025, 12, 31),
+                        help="inclusive end date (default: 2025-12-31)")
+    parser.add_argument("--cache-dir", type=Path, default=Path(".cache"))
+    parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument("--trials", type=int, help="all prior TV/Python trials including this baseline, excluding this run's grid")
+    parser.add_argument("--commission", type=float, default=Costs.commission_per_side)
+    parser.add_argument("--slippage-ticks", type=float, default=Costs.slippage_ticks_per_side)
+    parser.add_argument("--in-sample-fraction", type=float, default=0.7)
+    parser.add_argument("--qc", type=float, nargs=3, metavar=("COUNT_DIFF", "NET_DIFF", "SAME_DIR"),
+                        help="externally verified QC trade count difference, profit difference and same-direction fill fractions")
+    parser.add_argument("--json-out", type=Path)
+    parser.add_argument("--md-out", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if (args.start.month, args.start.day) != (1, 1):
+            raise ValueError("start must be January 1 to compute the first year's benchmark B")
+        if args.trials is not None and args.trials < 1:
+            raise ValueError("registered trials must be a positive integer")
+        strategy = (
+            load_strategy(args.strategy_spec) if args.strategy_spec
+            else get_strategy(args.strategy or BaselineDonchian.name)
+        )
+        costs = Costs(args.commission, args.slippage_ticks)
+        qc = QCReproduction(*args.qc) if args.qc is not None else None
+        bars = fetch_bars(args.start, args.end, None if args.no_cache else args.cache_dir)
+        card = score(bars, strategy, costs, args.trials, args.in_sample_fraction, qc)
+        markdown = card.format_markdown()
+        if args.md_out:
+            args.md_out.write_text(markdown, encoding="utf-8")
+        if args.json_out:
+            args.json_out.write_text(
+                json.dumps(card.to_dict(), indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+    except (AttributeError, ImportError, TypeError, ValueError, RuntimeError, OSError) as exc:
+        parser.error(str(exc))
+    print(markdown, end="")
+
+
+if __name__ == "__main__":
+    main()
