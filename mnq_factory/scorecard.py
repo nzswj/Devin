@@ -5,6 +5,7 @@ import math
 import pandas as pd
 
 from .backtest import Costs
+from .data import session_dates
 from .metrics import calculate_metrics
 from .strategy import Strategy
 
@@ -164,8 +165,21 @@ class Scorecard:
     gates: dict
     verdict: str
     qc: QCReproduction | None
+    timeframe: str = "1d"
+    sessions: int | None = None
+    filtered_out_of_session: int = 0
+    instrument_switches: int | None = None
 
     def to_dict(self) -> dict:
+        intraday = {}
+        if self.timeframe != "1d":
+            intraday = {
+                "timeframe": self.timeframe,
+                "sessions": self.sessions,
+                "filtered_out_of_session": self.filtered_out_of_session,
+                "instrument_switches": self.instrument_switches,
+                "roll_gaps_in_pnl": None if self.instrument_switches is None else bool(self.instrument_switches),
+            }
         return _json_value({
             "strategy": self.strategy,
             "start": self.start.isoformat(),
@@ -178,6 +192,7 @@ class Scorecard:
             "gates": self.gates,
             "verdict": self.verdict,
             "qc": vars(self.qc) if self.qc is not None else None,
+            **intraday,
         })
 
     def format_markdown(self) -> str:
@@ -185,9 +200,11 @@ class Scorecard:
         plateau, oos, trimmed = m["plateau"], m["oos"], m["trimmed"]
         n = _number
         trial_count = m["total_trials"] if m["total_trials"] is not None else "unregistered"
+        sample = (f"{self.bars:,} daily bars" if self.timeframe == "1d" else
+                  f"{self.bars:,} {self.timeframe} bars across {self.sessions:,} sessions")
         result = [
             f"# MNQ scorecard: `{self.strategy}` — **{self.verdict}**", "",
-            f"{self.start} to {self.end} ({self.bars:,} daily bars). Sources: "
+            f"{self.start} to {self.end} ({sample}). Sources: "
             + (", ".join(f"`{source}` × {count:,}" for source, count in self.sources.items()) or "not supplied")
             + ".",
             f"Fixed 1 contract; USD {self.costs.commission_per_side:.2f} commission and "
@@ -198,6 +215,11 @@ class Scorecard:
             "| Metric | Result | 达标 | 王牌 | Status |",
             "|---|---|---|---|---|",
         ]
+        if self.instrument_switches:
+            result[3:3] = [
+                f"Data warning: {self.instrument_switches:,} instrument switches in unadjusted data. "
+                "Roll gaps are included in P&L; do not use this score for acceptance without roll validation.", "",
+            ]
         values = {
             "annual_return": f"{m['annual_return']:.2%} (monthly {m['monthly_return']:.2%})",
             "max_drawdown": f"{m['max_drawdown']:.2%}",
@@ -268,7 +290,11 @@ def score(
     metrics = calculate_metrics(bars, strategy, costs, trials, in_sample_fraction)
     statuses, gates, verdict = evaluate(metrics, qc)
     sources = bars["source"].value_counts().to_dict() if "source" in bars else {}
+    sessions = session_dates(bars)
     return Scorecard(
-        strategy.name, bars.index[0].date(), bars.index[-1].date(), len(bars), sources,
+        strategy.name, sessions[0].date(), sessions[-1].date(), len(bars), sources,
         costs, metrics, statuses, gates, verdict, qc,
+        bars.attrs.get("timeframe", "intraday") if "session" in bars else "1d",
+        sessions.nunique(), bars.attrs.get("filtered_out_of_session", 0),
+        bars.attrs.get("instrument_switches"),
     )

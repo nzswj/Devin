@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .backtest import Costs
 from .data import fetch_bars
+from .intraday import INTRADAY_PROVIDERS, INTRADAY_TIMEFRAMES, MINUTES, ProviderOptions, fetch_intraday
 from .scorecard import QCReproduction, score
 from .strategies import BaselineDonchian
 from .strategy import get_strategy, load_strategy
@@ -19,6 +20,13 @@ def main(argv: list[str] | None = None) -> None:
                         help="start date at a calendar year boundary (default: 2016-01-01)")
     parser.add_argument("--end", type=date.fromisoformat, default=date(2025, 12, 31),
                         help="inclusive end date (default: 2025-12-31)")
+    parser.add_argument("--timeframe", type=str.lower, choices=("1d", *INTRADAY_TIMEFRAMES), default="1d")
+    parser.add_argument("--provider", choices=("yahoo", *INTRADAY_PROVIDERS),
+                        help="Yahoo by default for 1d; choose an intraday provider explicitly")
+    parser.add_argument("--data-file", type=Path, help="CSV or Parquet for the local provider")
+    parser.add_argument("--data-timeframe", type=str.lower, choices=tuple(MINUTES),
+                        help="bar interval of the local file (default: 1m)")
+    parser.add_argument("--data-timezone", help="timezone of naive local timestamps (default: America/New_York)")
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache"))
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--trials", type=int, help="all prior TV/Python trials including this baseline, excluding this run's grid")
@@ -41,7 +49,18 @@ def main(argv: list[str] | None = None) -> None:
         )
         costs = Costs(args.commission, args.slippage_ticks)
         qc = QCReproduction(*args.qc) if args.qc is not None else None
-        bars = fetch_bars(args.start, args.end, None if args.no_cache else args.cache_dir)
+        options = ProviderOptions(None if args.no_cache else args.cache_dir,
+                                  args.data_file, args.data_timeframe, args.data_timezone)
+        if args.timeframe == "1d":
+            if args.provider not in (None, "yahoo") or options.has_file_options:
+                raise ValueError("1d uses the Yahoo provider without file options")
+            bars = fetch_bars(args.start, args.end, options.cache_dir)
+        else:
+            if args.provider not in INTRADAY_PROVIDERS:
+                supported = ", ".join(INTRADAY_PROVIDERS)
+                raise ValueError(f"intraday requires an explicit --provider ({supported})")
+            provider = INTRADAY_PROVIDERS[args.provider](options)
+            bars = fetch_intraday(provider, args.start, args.end, args.timeframe)
         card = score(bars, strategy, costs, args.trials, args.in_sample_fraction, qc)
         markdown = card.format_markdown()
         if args.md_out:

@@ -7,7 +7,7 @@ import pandas as pd
 
 
 class Strategy(ABC):
-    """Plugin contract: close-of-session targets, computed without future bars."""
+    """Plugin contract: close-of-bar targets, computed without future bars."""
 
     name: ClassVar[str]
     default_params: ClassVar[Mapping[str, int | float]]

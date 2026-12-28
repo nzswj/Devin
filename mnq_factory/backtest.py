@@ -3,7 +3,7 @@ import math
 
 import pandas as pd
 
-from .data import validate_bars
+from .data import session_dates, validate_bars
 
 
 MULTIPLIER = 2.0
@@ -50,7 +50,7 @@ def backtest(bars: pd.DataFrame, signals: pd.Series, costs: Costs = Costs()) -> 
         raise ValueError("strategy signals must be -1, 0, or 1")
 
     trades = []
-    daily = []
+    bar_pnl = []
     side = 0
     entry_date = entry_price = previous_close = None
     fee = costs.per_side
@@ -76,14 +76,18 @@ def backtest(bars: pd.DataFrame, signals: pd.Series, costs: Costs = Costs()) -> 
         if i == len(bars) - 1 and side:
             close_trade(day, closing)
             pnl -= fee
-        daily.append(pnl)
+        bar_pnl.append(pnl)
         previous_close = closing
 
+    pnl = pd.Series(bar_pnl, index=bars.index, name="daily_pnl", dtype=float)
+    if "session" in bars:
+        pnl = pnl.groupby(session_dates(bars)).sum()
+    trade_dates = bars.index.dtype if bars.index.tz is not None else "datetime64[ns]"
     return BacktestResult(
         pd.DataFrame(trades, columns=TRADE_COLUMNS).astype({
-            "entry_date": "datetime64[ns]", "exit_date": "datetime64[ns]", "side": "int64",
+            "entry_date": trade_dates, "exit_date": trade_dates, "side": "int64",
             "entry_price": "float64", "exit_price": "float64", "gross_pnl": "float64",
             "cost": "float64", "net_pnl": "float64",
         }),
-        pd.Series(daily, index=bars.index, name="daily_pnl", dtype=float),
+        pnl,
     )

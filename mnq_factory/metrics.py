@@ -7,11 +7,14 @@ import pandas as pd
 from scipy.stats import kurtosis, norm, skew
 
 from .backtest import MULTIPLIER, BacktestResult, Costs, backtest
+from .data import session_dates
 from .strategy import Strategy
 
 
 def yearly_capital(bars: pd.DataFrame) -> pd.Series:
-    return (bars["close"].groupby(bars.index.year).first() * (MULTIPLIER * 0.20)).rename("B")
+    sessions = session_dates(bars)
+    closes = bars["close"].groupby(sessions).last() if "session" in bars else bars["close"]
+    return (closes.groupby(closes.index.year).first() * (MULTIPLIER * 0.20)).rename("B")
 
 
 def daily_returns(result: BacktestResult, capital: pd.Series) -> pd.Series:
@@ -139,19 +142,23 @@ def out_of_sample(
 ) -> dict:
     if not 0 < in_sample_fraction < 1:
         raise ValueError("in-sample fraction must be between 0 and 1")
-    boundary = int(len(bars) * in_sample_fraction)
+    sessions = session_dates(bars)
+    unique = sessions.unique()
+    boundary = int(len(unique) * in_sample_fraction)
     result = {"in_sample": None, "out_of_sample": None, "pf_retention": None, "return_retention": None}
-    if min(boundary, len(bars) - boundary) < 2:
+    if min(boundary, len(unique) - boundary) < 2:
         return result
+    boundary = sessions.searchsorted(unique[boundary])
     for key, period in (("in_sample", slice(None, boundary)), ("out_of_sample", slice(boundary, None))):
         segment = bars.iloc[period]
         simulation = backtest(segment, signals.iloc[period], costs)
+        days = simulation.daily_pnl.index
         result[key] = {
-            "start": segment.index[0].date().isoformat(),
-            "end": segment.index[-1].date().isoformat(),
+            "start": days[0].date().isoformat(),
+            "end": days[-1].date().isoformat(),
             "trades": len(simulation.trades),
             "pf": profit_factor(simulation.trades["net_pnl"]),
-            "annual_return": float(daily_returns(simulation, capital).sum() / elapsed_years(segment.index)),
+            "annual_return": float(daily_returns(simulation, capital).sum() / elapsed_years(days)),
         }
     before, after = result["in_sample"], result["out_of_sample"]
     if before["pf"] > 0:
