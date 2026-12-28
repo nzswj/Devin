@@ -59,6 +59,22 @@ def test_parquet_session_boundaries_and_dst(tmp_path):
     assert bars.attrs["filtered_out_of_session"] == 4
 
 
+def test_local_csv_normalizes_mixed_dst_offset_formats(tmp_path):
+    path = tmp_path / "offsets.csv"
+    minute_history([
+        "2022-01-02 18:00:00-05", "2022-01-02 19:00:00-0500",
+        "2022-07-10T18:00:00-04", "2022-07-10T19:00:00-04:00",
+        "2022-07-11T00:00:00+00", "2022-07-11T01:00:00Z",
+    ]).to_csv(path, index=False)
+    bars = fetch_intraday(LocalFileProvider(path, timezone="UTC"),
+                          date(2022, 1, 1), date(2022, 7, 11), "60m")
+    assert bars.index.strftime("%m-%d %H:%M").tolist() == [
+        "01-02 23:00", "01-03 00:00", "07-10 22:00",
+        "07-10 23:00", "07-11 00:00", "07-11 01:00",
+    ]
+    assert bars.session.dt.strftime("%F").tolist() == ["2022-01-03"] * 2 + ["2022-07-11"] * 4
+
+
 def test_preaggregated_and_invalid_input(tmp_path):
     path = tmp_path / "pre.csv"
     raw = minute_history(["2022-03-13T18:00:00-04:00", "2022-03-13T19:00:00-04:00"])
