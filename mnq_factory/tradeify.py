@@ -104,11 +104,15 @@ class _FlexState:
         )
         self.wins += trading & (close >= self.threshold)
         amount = np.minimum(self.balance / 2, self.cap)
+        required_floor = np.maximum(self.floor, LOCKED_FLOOR)
+        floor_limit = np.floor((self.balance - required_floor) * 100) / 100
+        floor_limit = np.where(self.balance - floor_limit > required_floor, floor_limit, floor_limit - .01)
+        amount = np.minimum(amount, floor_limit)
         if self.v08_reserve is not None:
             amount = np.minimum(amount, self.balance - LOCKED_FLOOR - self.v08_reserve)
         pay = (trading & (self.wins >= WINNING_DAYS) &
                (~self.paid_before | (self.balance > self.cycle_start)) &
-               (amount > 0) & (self.balance - amount > LOCKED_FLOOR))
+               (amount > 0) & (self.balance - amount > required_floor))
         if self.v08_reserve is not None:
             pay &= (amount >= 250) & (self.paid_before | (self.balance >= self.drawdown + LOCKED_FLOOR))
         self.balance -= np.where(pay, amount, 0)

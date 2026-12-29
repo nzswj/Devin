@@ -26,6 +26,15 @@ def test_flex_haircut_and_intraday_touch_of_locked_floor():
     assert result["after_replacement_fees_usd_per_day"] == pytest.approx((1625 * .9 - 200) / 252)
 
 
+def test_flex_partial_payout_leaves_one_cent_above_the_locked_floor():
+    profits = [240] * 4 + [-920, 240] + [0] * 246
+    panel = history(mnq_pnl=profits, mnq_low=np.minimum(profits, 0))
+    result = fixed([Account(50_000, "mnq", "MNQ", 1)], panel)["portfolio"]
+    assert result["payouts_per_year"] == 1
+    assert result["mean_payout_usd"] == pytest.approx(81.99 * .9)
+    assert result["busts_per_year"] == 0
+
+
 @pytest.mark.parametrize("size, gross_cap", [(50_000, 2500), (150_000, 4500)])
 def test_flex_caps_follow_account_size_and_cycle_needs_positive_profit(size, gross_cap):
     profits = [4000] * 5 + [-6000] + [1000] * 5 + [0] * 241
