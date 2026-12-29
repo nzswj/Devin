@@ -53,6 +53,28 @@ Python callers can also use `mnq_factory.scorecard.score` directly. Pass
 session-date bars starting at the first trading session of a calendar year so
 the initial benchmark B is valid; the CLI requires a January 1 start date.
 
+## Combine intraday engines
+
+Register engines in `mnq_factory.arbiter.SingleSlotArbiter` with `EngineSpec`
+and pass their aligned close-of-bar targets to `arbitrate`. Lower priority
+numbers win among available engines; registration order breaks equal
+priorities. A filled engine keeps the slot until it exits. Direction changes
+go flat first, so a loss or an entry cap can block the new trade. Daily caps
+are keyed by entry-fill session; group halts use net realized P&L, after both
+sides' costs, by exit session.
+
+Pass `backtest(bars, result.signals, config.costs)` the same `ArbiterConfig`
+costs used during arbitration. An optional `RollBlackoutCalendar` blocks
+entries during selected sessions and can flatten at the first blackout open.
+The quarterly helper is a third-Friday calendar rule, not a holiday-adjusted
+exchange calendar or a continuous-price adjustment.
+
+Engines can use `mnq_factory.stops.StagedStopManager` after a fill to track
+R-based stop locks and an optional ATR runner. Call `on_bar` with the fill
+bar and each subsequent completed bar. A tighter stop is first checked on the
+next bar. A touch reports a stop trigger, not a fill price; in the factory,
+emit a flat target for the next open.
+
 ## Conventions and limits
 
 - Targets execute at the next session's open. Positions are marked daily, and
