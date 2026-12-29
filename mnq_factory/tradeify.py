@@ -77,6 +77,48 @@ def _session_arrays(accounts, history):
     return pnl * scale, low * scale
 
 
+class _FlexState:
+    def __init__(self, paths, accounts):
+        rules = [RULES[a.size] for a in accounts]
+        self.drawdown, self.threshold, self.cap = (
+            np.array([getattr(r, name) for r in rules])
+            for name in ("drawdown", "winning_day", "payout_cap")
+        )
+        shape = (paths, len(accounts))
+        self.balance = np.zeros(shape)
+        self.floor = np.broadcast_to(-self.drawdown, shape).astype(float, copy=True)
+        self.cycle_start = np.zeros(shape)
+        self.wins = np.zeros(shape, dtype=int)
+        self.paid_before = np.zeros(shape, dtype=bool)
+        self.cooldown = np.zeros(shape, dtype=int)
+
+    def step(self, close, low, replacement_delay):
+        active = self.cooldown == 0
+        breached = active & (self.balance + low <= self.floor)
+        trading = active & ~breached
+        self.balance += np.where(trading, close, 0)
+        self.floor = np.where(
+            trading, np.minimum(LOCKED_FLOOR, np.maximum(self.floor, self.balance - self.drawdown)), self.floor
+        )
+        self.wins += trading & (close >= self.threshold)
+        amount = np.minimum(self.balance / 2, self.cap)
+        pay = (trading & (self.wins >= WINNING_DAYS) &
+               (~self.paid_before | (self.balance > self.cycle_start)) &
+               (amount > 0) & (self.balance - amount > LOCKED_FLOOR))
+        self.balance -= np.where(pay, amount, 0)
+        self.floor[pay] = LOCKED_FLOOR
+        self.wins[pay] = 0
+        self.cycle_start[pay] = self.balance[pay]
+        self.paid_before |= pay
+
+        self.balance[breached] = self.cycle_start[breached] = 0
+        self.floor = np.where(breached, -self.drawdown, self.floor)
+        self.wins[breached] = 0
+        self.paid_before[breached] = False
+        self.cooldown = np.where(breached, replacement_delay, np.maximum(self.cooldown - 1, 0))
+        return breached, pay, amount
+
+
 def simulate(accounts, history, *, paths=10_000, warmup=252, sessions=1260,
              block=5, replacement_delay=20, replacement_fee=0.0, seed=42):
     """Bootstrap joint session P&L; amounts are USD per market session.
@@ -94,16 +136,8 @@ def simulate(accounts, history, *, paths=10_000, warmup=252, sessions=1260,
             np.isfinite(replacement_fee) and replacement_fee >= 0):
         raise ValueError("invalid simulation horizon, block, path count or replacement assumptions")
 
-    rules = [RULES[a.size] for a in accounts]
-    drawdown, threshold, cap = (np.array([getattr(r, name) for r in rules])
-                                for name in ("drawdown", "winning_day", "payout_cap"))
     shape = (paths, len(accounts))
-    balance = np.zeros(shape)
-    floor = np.broadcast_to(-drawdown, shape).astype(float, copy=True)
-    cycle_start = np.zeros(shape)
-    wins = np.zeros(shape, dtype=int)
-    paid_before = np.zeros(shape, dtype=bool)
-    cooldown = np.zeros(shape, dtype=int)
+    state = _FlexState(paths, accounts)
     cash = np.zeros(shape)
     payouts = np.zeros(shape, dtype=int)
     busts = np.zeros(shape, dtype=int)
@@ -114,21 +148,7 @@ def simulate(accounts, history, *, paths=10_000, warmup=252, sessions=1260,
         offset = day % block
         if offset == 0:
             start = rng.integers(0, len(history) - block + 1, size=paths)
-        close = pnl[start + offset]
-        active = cooldown == 0
-        breached = active & (balance + low[start + offset] <= floor)
-        trading = active & ~breached
-        balance += np.where(trading, close, 0)
-        floor = np.where(trading, np.minimum(LOCKED_FLOOR, np.maximum(floor, balance - drawdown)), floor)
-        wins += trading & (close >= threshold)
-        amount = np.minimum(balance / 2, cap)
-        pay = (trading & (wins >= WINNING_DAYS) & (~paid_before | (balance > cycle_start)) &
-               (amount > 0) & (balance - amount > LOCKED_FLOOR))
-        balance -= np.where(pay, amount, 0)
-        floor[pay] = LOCKED_FLOOR
-        wins[pay] = 0
-        cycle_start[pay] = balance[pay]
-        paid_before |= pay
+        breached, pay, amount = state.step(pnl[start + offset], low[start + offset], replacement_delay)
 
         if day >= warmup:
             cash += np.where(pay, amount * TRADER_SHARE, 0)
@@ -136,12 +156,6 @@ def simulate(accounts, history, *, paths=10_000, warmup=252, sessions=1260,
             busts += breached
             if day < warmup + SESSIONS_PER_YEAR:
                 year_bust |= breached
-
-        balance[breached] = cycle_start[breached] = 0
-        floor = np.where(breached, -drawdown, floor)
-        wins[breached] = 0
-        paid_before[breached] = False
-        cooldown = np.where(breached, replacement_delay, np.maximum(cooldown - 1, 0))
 
     def summary(cash, payouts, busts, year_bust):
         return {

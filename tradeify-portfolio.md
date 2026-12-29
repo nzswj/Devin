@@ -1,100 +1,127 @@
 # Tradeify one-strategy-per-account portfolio
 
-**Decision: no V1.2-qualified forecast yet.** The previous same-account
-multi-sleeve results (session `devin-0e313fc9bd46447e955b7d5f775fd0eb`) and their
-source traces are not in this repo's available branches, PRs or history, and
-the session output was not available here. There is no comparable historical
-$/day or bust rate to report for that benchmark. Even if recovered, it is
-counterfactual under Thomas's one-strategy-per-account rule. The committed
-MNQ Donchian scorecard is **淘汰**, not a qualifying input; the other MNQ plugins
-do not ship accepted P&L traces, and there are no MGC or MES traces. Synthetic
-estimates below demonstrate model sensitivity; they do not evaluate a candidate,
-claim a V1.2 pass, or authorize trading. No V1.3 rules were used.
+**Decision: no sizing recommendation.** The V6_C3 V13 trade export,
+`sim7.py`, and the exact `v08` rules were not found in any local or remote
+branch, Git history, or the fetched historical PR heads. The prior VM's
+`/home/ubuntu/work/tradeify_study/` is not present. The comparison below
+uses the prior numbers supplied by the requester and an explicitly calibrated
+proxy; it does not reproduce the actual V13 fills or establish a V1.2 pass.
+No V1.3 draft rules were used.
 
-## Illustrative results (synthetic data only)
+## Separate accounts vs. reported prior results
 
-All allocations are for **Select Flex Sim Funded**, standard accounts bought
-after September 1, 2026. Each MNQ slot copies one strategy (identical market
-path); the MGC/MES slots are different strategies, not statistically
-independent draws. All index slots are assumed long-only for this comparison.
+New rows use synthetic seed 13. P95 and bust columns are **live haircut**
+results; each pair is **startup / steady**, each window 504 weekdays.
+Payouts are portfolio USD per weekday after the split and overhead. Mixed
+rows have three MNQ accounts plus one MGC and one MES account (one micro
+each). Tier A or B denotes the profile in both non-MNQ accounts.
 
-| Allocation | Payout $/session | ≥1 bust in a year | Busts/year | Payouts/year | Avg. payout |
-|---|---:|---:|---:|---:|---:|
-| 5 × 50K: MNQ 2/1/1/1/1 | $64.06 | 99.77% | 7.45 | 24.68 | $654 |
-| 3 × 50K: MNQ 2/2/2 | $50.87 | 99.72% | 12.19 | 23.82 | $538 |
-| 5 × 50K: MNQ 2/2/2 + MGC 1 + MES 1 | $62.98 | 99.84% | 12.69 | 26.94 | $589 |
-| 5 × 150K: MNQ 2/1/1/1/1 | $43.33 | 81.06% | 1.65 | 7.15 | $1,526 |
-| 3 × 150K: MNQ 2/2/2 | $65.46 | 81.05% | 4.95 | 17.06 | $967 |
-| 5 × 150K: MNQ 2/2/2 + MGC 1 + MES 1 | $65.51 | 81.05% | 4.95 | 17.06 | $968 |
+| Separate allocation (MNQ lots by account) | Live P95 EOD DD | Live 2-year fleet bust | Steady $/day back / live | Live gates |
+|---|---:|---:|---:|---|
+| 5×50K MNQ (1/1/1/1/1) | $1,453 / $1,466 | 8.5% / 15.3% | $29.66 / $0.42 | Fail: steady bust |
+| 5×50K mixed A (1/1/1) | $8,991 / $8,891 | 100% / 100% | $37.65 / $1.59 | Fail |
+| 5×50K mixed B (1/1/1) | $10,753 / $10,638 | 100% / 100% | $31.05 / −$0.02 | Fail |
+| 5×50K mixed A (2/2/2) | $8,991 / $8,891 | 100% / 100% | $69.96 / $12.02 | Fail |
+| 5×50K mixed B (2/2/2) | $10,753 / $10,638 | 100% / 100% | $63.36 / $10.41 | Fail |
+| 5×150K MNQ (2/1/1/1/1) | $2,906 / $2,932 | 13.3% / 17.8% | $28.29 / −$3.78 | Fail |
+| 5×150K mixed A (1/1/1) | $8,991 / $8,891 | 99.2% / 99.3% | $30.48 / −$5.65 | Fail |
+| 5×150K mixed B (1/1/1) | $10,753 / $10,638 | 99.3% / 99.7% | $21.92 / −$6.63 | Fail |
+| 5×150K mixed A (2/2/2) | $8,991 / $8,891 | 99.2% / 99.3% | $69.04 / $5.26 | Fail |
+| 5×150K mixed B (2/2/2) | $10,753 / $10,638 | 99.5% / 99.8% | $60.48 / $4.28 | Fail |
 
-All rows deploy six MNQ contracts. The three-slot control separates the
-effect of adding MGC/MES from redistributing MNQ exposure across accounts.
-In this synthetic run, MGC/MES add $12.11/session at 50K but roughly
-$0.04/session at 150K: the $250 winning-day minimum makes a payout at the
-assumed one-micro MGC/MES size rare. It is not a recommendation to size up.
-In the split cases, the two-MNQ account's one-year bust probability is
-99.72% (50K) or 81.05% (150K). The 50K standalone MGC and MES slots are
-34.10% and 24.93%; no busts were observed in their 150K counterparts in
-the first measurement year. Copied MNQ slots do not diversify bust risk.
-Pooling P&L could offset one sleeve's losses before the account drawdown is
-tested, but in separate accounts losses and withdrawals cannot be offset
-with another account's balance; one bust also does not close the others.
-Correlated shocks can still bust several accounts together.
+Intermediate mixed sizes (2/1/1 and 2/2/1) also fail. A six-lot cap is
+not a target: even the five-lot 50K control fails the steady bust gate on
+seed 13. The 150K two-lot account doubles the trading drawdown of the
+one-lot copies regardless of the wider funding loss limit. At seed 13
+the haircut and extra slippage take the one-lot MNQ proxy from $2,964 to
+$830 annual net trading P&L; the MGC/MES proxies turn negative
+(approximately −$1,150/year for A and −$2,250/year for B). This depends on
+the synthetic close distribution, not just its annual mean/Sharpe.
 
-## Reproduce and interpret
+| Prior reported scenario (not reproduced) | Reported P95 DD pair | Reported bust pair | Steady $/day back / live |
+|---|---:|---:|---:|
+| 5×50K identical V13, one MNQ/account | $938 / $1,119 | 0% / 0% | $21.51 / $7.65 |
+| 5×50K identical V13, two MNQ/account (**10 MNQ**) | — | 9.3% / 15.5% | $59.80 / $33.24 |
+| 5×50K identical V13, three MNQ/account (**15 MNQ**) | — | 41.7% / 62.7% | $84.18 / $44.90 |
+| 5×50K, three same-account Tier B sleeves, ρ=0.2 | — | — | — / $22.55 |
+| 5×50K, four same-account Tier B sleeves, ρ=0.2 | — | — | — / $25.05 |
+| 5×100K, prior same-account sleeves | — | — | — / $37.44 |
+| 5×150K, four same-account Tier B sleeves | — | — | — / $42.88 |
+
+Prior pairs are reproduced as reported; the missing original script prevents
+independent confirmation of their definitions. The same-account rows are
+counterfactual under Thomas's rules. Pooling can offset P&L before the funding
+floor is tested; standalone accounts cannot borrow another sleeve's gains.
+No modeled separate-account uplift or haircut to those prior numbers is
+identified by this proxy.
+
+## Calibration, rules, and limits
 
 ```sh
-python -m mnq_factory.tradeify --demo
-python -m mnq_factory.tradeify --history /path/to/aligned-net-pnl.csv
+python -m mnq_factory.tradeify_v13
+python -m mnq_factory.tradeify_v13 --seed 23
+python -m mnq_factory.tradeify_v13 --seed 37
 ```
 
-- Input CSV: `session,mnq_pnl,mnq_low,mgc_pnl,mgc_low,mes_pnl,mes_low`.
-  Supply one common, ordered row per trading session, including flat days.
-  Each pair contains the one-micro, cost-adjusted session close P&L and the
-  lowest cumulative intraday net liquidation P&L relative to the opening
-  balance (including opening and close). Use one fixed contract, real
-  commissions and at least one tick slippage per side. Never substitute the
-  lowest realized trade P&L or the close for the intraday equity low.
-  Use only documented V1.2-qualified strategies for a decision run and
-  preserve their scorecards, trial counts and independent reproduction.
-  The CSV format cannot attest trade direction, time, or V1.2 eligibility.
-- The demo generates 2,520 synthetic correlated daily observations.
-  Its one-micro generating means are $12/$10/$9 (MNQ/MGC/MES), SDs
-  $160/$115/$125 and MNQ–MES correlation 0.55 (other pairs 0.05).
-  Synthetic lows are below both open and close by an exponential excursion
-  with means $55/$40/$45. Multiply both close P&L and lows by contract count
-  and by 0.65, once; this compresses losses as well as gains, so this is
-  not a downside stress test. Joint five-session blocks maintain the
-  sampled cross-market co-movement and short-range serial dependence.
-- [Select Flex parameters and payouts](https://help.tradeify.co/en/articles/12853966-select-flex-and-select-daily-payout-policies):
-  50K/150K use $2,000/$4,500 EOD trailing drawdown, 20/30 starting micros,
-  $150/$250 minimum winning days, five such days per payout, no daily loss
-  limit or consistency rule, and 90% trader share. Gross withdrawals are
-  limited to the smaller of 50% of account profit and $2,500/$4,500, with
-  positive cycle P&L required after the first payout. The simulated trader
-  takes the maximum only when it leaves equity strictly above the locked
-  floor. The floor is [enforced intraday](https://help.tradeify.co/en/articles/10495897-rules-trailing-max-drawdowns)
-  (a touch busts) and locks at nominal balance plus $100 at first payout or
-  when the EOD trail reaches it. Five account slots is the funded limit.
-- `simulate()` measures 1,260 market sessions after 252 warm-up sessions,
-  on 10,000 seed-42 paths. $/session is average cash paid over all market
-  sessions, including cooldowns and no-payout paths, after the firm split
-  but before fees/tax. Bust probability is for at least one slot in the
-  first 252 measurement sessions; bust count includes replacement accounts
-  and can exceed five annually. This is a finite-run ongoing-payout proxy,
-  not a guarantee of stationary earnings. Each busted account is assumed
-  to be replaced after 20 full sessions; no evaluation probability, fees
-  (configurable in Python), approval delay, payout denial, or discretionary
-  [transition to Elite Live](https://help.tradeify.co/en/articles/12969284-tradeify-elite-program)
-  is modeled. In particular a funded pool cannot be presumed to persist
-  indefinitely once participants become eligible for a live transition.
-- Input must already reflect Tradeify's [trading rules](https://help.tradeify.co/en/articles/12268167-essential-trading-rules-overview),
-  including forced flat cutoffs, minimum activity and holding-time rules.
-  The factory's existing session-close equity alone cannot establish the
-  intraday breach or verify those rules. A matched comparison against the
-  old result needs its account product/vintage, per-sleeve fills and intraday
-  equity on aligned timestamps, prior portfolio assumptions, and source
-  scorecards; adding standalone daily lows is not a valid pooled low.
+- MNQ: 1,758 weekdays, 2020-01-02–2026-09-28; 936 distinct simulated
+  close days, Student-t innovations, and zero P&L on the rest. Each seed
+  calibrates to exactly $26,295.09 net and $641.41 maximum EOD DD before
+  incremental slippage. The true order, frequency of multiple trades on a
+  day, daily risk, and winning-day distribution are unknown. The 5×50K
+  baseline's raw backtest-side bootstrap P95 DD after extra slippage is
+  $911 / $911 (0.2% / 0% bust on seed 13). Across all three calibration
+  seeds, **live** steady P95 DD spans $834–$1,466, steady bust **0%–15.3%**,
+  and live cash **−$5.31 to $0.42/day**. Seeds 23 and 37 pass both risk gates
+  on this allocation but lose money after overhead. These are sensitivity
+  examples, not a confidence interval.
+- MGC/MES: separate synthetic one-micro profiles with the same assumed
+  close count and 0.2 raw daily correlation with MNQ. Tier B is the supplied
+  35% of B and Sharpe 1.3. Tier A was not specified numerically; this
+  run assumes 50% of B and Sharpe 1.8. Both use a $10,000 proxy B, not a
+  year-specific contract benchmark or a V1.2 score. Directions are assumed
+  compatible (long-only) for the MNQ/MES accounts; P&L alone cannot verify it.
+- Costs and split: $6 incremental slippage per closed trade per contract,
+  once, applied after scaling **positive closes only** by 0.65 in the live
+  case. Losses and flat weekdays are not haircutted. Trader retains 80%, as
+  requested for the study (not the 90% Flex share reported for `sim7.py`).
+  Subtract $157/month once for the portfolio ($7.48 per weekday at 252/year).
+- The exact `v08` schedule is unverified. The payout and drawdown mechanics
+  use published [Select Flex](https://help.tradeify.co/en/articles/12853966-select-flex-and-select-daily-payout-policies)
+  parameters as a stand-in, including for the 150K extrapolation: 50K/150K
+  EOD trails $2,000/$4,500, five winning days of $150/$250, 50% of profits
+  limited to $2,500/$4,500 payout caps, positive P&L in subsequent payout
+  cycles, and floor lock at starting balance +$100 once reached or upon
+  payout. Gross payouts must leave balance above the locked floor.
+  This comparison only observes closes; Tradeify actually enforces
+  the [drawdown floor intraday](https://help.tradeify.co/en/articles/10495897-rules-trailing-max-drawdowns).
+- 600 synchronized, non-circular moving-block paths, 300 each at lengths
+  60 and 120 weekdays. The first 504 days start at fresh funded balances;
+  the following 504 days carry the simulated account state forward. A bust
+  is any slot breaching the floor; it resumes 20 full weekdays later
+  (assumption). No evaluation failure, replacement fee, approval lag, or
+  [Elite Live transition](https://help.tradeify.co/en/articles/12969284-tradeify-elite-program)
+  is modeled. P95 EOD DD is the per-path worst single-account trading drawdown
+  (before withdrawals or resets), aggregated across both block lengths.
+  Both model windows must meet the live gates: ≤10% fleet bust and ≤$1,500
+  P95 EOD DD. The final 504-day cash average is a steady-state **proxy**.
+
+**Why the old demo showed 99.77%:** it was not the one-lot V13 control.
+Its generated MNQ series had $157.44 daily SD and $3,224.16 raw EOD DD,
+over five times the V13 drawdown before adding synthetic intraday excursions.
+The 50K demo also carried a two-lot copy, whose annual bust rate was 99.72%
+by itself. It used five-day blocks, a one-year bust window, a 90% split,
+and a haircut on both gains and losses. That number was a property of that
+uncalibrated scenario, not an estimate of V13 or comparable with the prior
+0% observation.
+
+To replace the proxy, obtain the 936-trade V13 export (timestamps, quantities
+and pre-extra-slippage net P&L), `v08`, prior stage/reset conventions, Tier A
+parameters, and aligned V1.2-qualified MGC/MES traces. For operational risk,
+also obtain intraday equity minima and verify Tradeify's flat cutoffs,
+minimum activity, and holding-time rules. The existing
+`python -m mnq_factory.tradeify --history <aligned.csv>` is a separate
+published-rule intraday model, not the `v08` comparison above; it accepts
+`session,mnq_pnl,mnq_low,mgc_pnl,mgc_low,mes_pnl,mes_low` one-micro net traces.
 
 ## Execution if the architecture is reconsidered
 
