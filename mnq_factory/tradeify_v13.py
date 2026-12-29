@@ -11,7 +11,7 @@ from .tradeify import Account, LIVE_HAIRCUT, SESSIONS_PER_YEAR, _FlexState, _val
 
 
 V13_DATES = pd.bdate_range("2020-01-02", "2026-09-28")
-DEFAULT_LEDGER = Path(__file__).resolve().parents[1] / "data" / "tradeify-v13-raw.csv"
+DEFAULT_LEDGER = Path(__file__).with_name("tradeify-v13-raw.csv")
 WINDOW = 504
 BLOCKS = (60, 120)
 PATHS_PER_BLOCK = 300

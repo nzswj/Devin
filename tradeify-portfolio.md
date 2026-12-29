@@ -69,7 +69,7 @@ python -m mnq_factory.tradeify_v13
   in the sync pack; all source rows match the through-2026-09-28 subset of
   `scripts/v08/V6_C3_RAW_P2V13_ext_至2026-12-17.csv`. The repo keeps only
   exit date, exit time, net P&L and MAE, in
-  [data/tradeify-v13-raw.csv](data/tradeify-v13-raw.csv). Verified:
+  [mnq_factory/tradeify-v13-raw.csv](mnq_factory/tradeify-v13-raw.csv). Verified:
   936 trades, 808 trade dates, 1,758 weekdays from 2020-01-02 to
   2026-09-28, $26,295.091351 raw net, and $641.405 raw EOD drawdown
   ($641.41 rounded half up). The B(2026)-scaled P2V13 file yields

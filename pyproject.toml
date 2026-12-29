@@ -16,5 +16,8 @@ databento = ["databento", "pandas>=2", "pyarrow"]
 [tool.setuptools.packages.find]
 include = ["mnq_factory*"]
 
+[tool.setuptools.package-data]
+mnq_factory = ["tradeify-v13-raw.csv"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
