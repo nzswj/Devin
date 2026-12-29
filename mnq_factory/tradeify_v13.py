@@ -60,6 +60,8 @@ def ledger_sessions(ledger, *, live):
 
 def sleeve_proxy(mnq, trade_count, tier, seed):
     annual_net, sharpe = TIER_PROFILES[tier]
+    if not 3 <= trade_count <= len(mnq):
+        raise ValueError(f"cannot fit Tier {tier} sleeve: need 3 to {len(mnq)} ledger trades")
     rng = np.random.default_rng(seed)
     active = rng.choice(len(mnq), trade_count, replace=False)
     mean = annual_net / SESSIONS_PER_YEAR
@@ -67,15 +69,20 @@ def sleeve_proxy(mnq, trade_count, tier, seed):
     base[active] = mean * len(mnq) / len(active)
     benchmark = mnq - mnq.mean()
     direction = benchmark[active] - benchmark[active].mean()
-    direction /= np.linalg.norm(direction)
+    direction_norm = np.linalg.norm(direction)
+    if not np.isfinite(direction_norm) or direction_norm == 0:
+        raise ValueError(f"cannot fit Tier {tier} sleeve: sampled MNQ P&L needs finite, nonzero variance")
+    direction /= direction_norm
+    norm = mean * np.sqrt(SESSIONS_PER_YEAR * (len(mnq) - 1)) / sharpe
+    aligned = (.2 * np.linalg.norm(benchmark) * norm - base @ benchmark) / (direction @ benchmark[active])
+    variance_budget = norm ** 2 - np.linalg.norm(base - mean) ** 2 - aligned ** 2
+    if not np.isfinite(variance_budget) or variance_budget < 0:
+        raise ValueError(f"cannot fit Tier {tier} sleeve: ledger trade count and P&L exceed the variance budget")
     noise = rng.standard_normal(len(active))
     noise -= noise.mean()
     noise -= (noise @ direction) * direction
     noise /= np.linalg.norm(noise)
-    norm = mean * np.sqrt(SESSIONS_PER_YEAR * (len(mnq) - 1)) / sharpe
-    aligned = (.2 * np.linalg.norm(benchmark) * norm - base @ benchmark) / (direction @ benchmark[active])
-    orthogonal = np.sqrt(norm ** 2 - np.linalg.norm(base - mean) ** 2 - aligned ** 2)
-    base[active] += aligned * direction + orthogonal * noise
+    base[active] += aligned * direction + np.sqrt(variance_budget) * noise
     return base
 
 
@@ -173,7 +180,11 @@ def main():
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER, help="RAW V13 ledger CSV")
     parser.add_argument("--seed", type=int, default=13, help="synthetic sleeve seed, not bootstrap seed")
     args = parser.parse_args()
-    print(json.dumps(study(args.ledger, args.seed), indent=2))
+    try:
+        result = json.dumps(study(args.ledger, args.seed), indent=2, allow_nan=False)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(result)
 
 
 if __name__ == "__main__":

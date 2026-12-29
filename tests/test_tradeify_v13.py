@@ -14,6 +14,7 @@ from mnq_factory.tradeify_v13 import (
     eod_drawdown,
     ledger_sessions,
     load_ledger,
+    main,
     run_allocation,
     sleeve_proxy,
 )
@@ -52,6 +53,24 @@ def test_integer_ledger_pnl_can_generate_synthetic_sleeve():
     assert pnl.mean() * 252 == pytest.approx(annual_net)
     assert pnl.mean() / pnl.std(ddof=1) * np.sqrt(252) == pytest.approx(sharpe)
     assert np.corrcoef(mnq, pnl)[0, 1] == pytest.approx(.2)
+
+
+def test_sparse_ledger_fails_without_writing_invalid_json(tmp_path, monkeypatch, capsys):
+    active = np.random.default_rng(114).choice(len(V13_DATES), 5, replace=False)
+    path = tmp_path / "sparse.csv"
+    pd.DataFrame({
+        "exit_date": V13_DATES[active].strftime("%Y%m%d"),
+        "exit_hm": 900,
+        "pnl_usd": [100, -50, 20, 100, -50],
+        "mae_usd": 50,
+    }).to_csv(path, index=False)
+    monkeypatch.setattr("sys.argv", ["tradeify_v13", "--ledger", str(path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "exceed the variance budget" in output.err
 
 
 def test_haircut_hits_positive_closes_only_and_does_not_discount_cost():
