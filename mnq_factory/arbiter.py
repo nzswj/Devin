@@ -51,6 +51,7 @@ class RollBlackoutCalendar:
             raise ValueError("start_year must be <= end_year")
         if any(not isinstance(days, Integral) or days < 0 for days in (days_before, days_after)):
             raise ValueError("blackout window lengths must be nonnegative integers")
+        days_before, days_after = int(days_before), int(days_after)
         dates = []
         for year in range(start_year, end_year + 1):
             for month in (3, 6, 9, 12):

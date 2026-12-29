@@ -1,5 +1,6 @@
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -157,6 +158,17 @@ def test_quarterly_calendar_includes_third_fridays_and_calendar_day_buffers():
         RollBlackoutCalendar.quarterly_cme_equity_rolls(2024, 2023)
     with pytest.raises(ValueError, match="nonnegative"):
         RollBlackoutCalendar.quarterly_cme_equity_rolls(2024, 2024, days_before=-1)
+
+
+def test_quarterly_calendar_accepts_unsigned_numpy_window_lengths():
+    calendar = RollBlackoutCalendar.quarterly_cme_equity_rolls(
+        2024, 2024, days_before=np.uint64(1), days_after=np.uint64(1),
+    )
+    assert not calendar.is_blackout(date(2024, 3, 13))
+    assert calendar.is_blackout(date(2024, 3, 14))
+    assert calendar.is_blackout(date(2024, 3, 15))
+    assert calendar.is_blackout(date(2024, 3, 16))
+    assert not calendar.is_blackout(date(2024, 3, 17))
 
 
 def test_future_prices_and_targets_do_not_change_past_decisions():
