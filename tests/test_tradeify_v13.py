@@ -45,6 +45,15 @@ def test_sleeves_match_target_annual_expectation_sharpe_and_correlation(tier):
     assert np.corrcoef(mnq, pnl)[0, 1] == pytest.approx(.2)
 
 
+def test_integer_ledger_pnl_can_generate_synthetic_sleeve():
+    mnq = raw_daily(load_ledger()).astype(int)
+    pnl = sleeve_proxy(mnq, 936, "B", 114)
+    annual_net, sharpe = TIER_PROFILES["B"]
+    assert pnl.mean() * 252 == pytest.approx(annual_net)
+    assert pnl.mean() / pnl.std(ddof=1) * np.sqrt(252) == pytest.approx(sharpe)
+    assert np.corrcoef(mnq, pnl)[0, 1] == pytest.approx(.2)
+
+
 def test_haircut_hits_positive_closes_only_and_does_not_discount_cost():
     raw = np.array([100, -50, 0])
     np.testing.assert_allclose(adjust_closes(raw, live=False), [94, -56, 0])

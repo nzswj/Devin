@@ -63,7 +63,7 @@ def sleeve_proxy(mnq, trade_count, tier, seed):
     rng = np.random.default_rng(seed)
     active = rng.choice(len(mnq), trade_count, replace=False)
     mean = annual_net / SESSIONS_PER_YEAR
-    base = np.zeros_like(mnq)
+    base = np.zeros_like(mnq, dtype=float)
     base[active] = mean * len(mnq) / len(active)
     benchmark = mnq - mnq.mean()
     direction = benchmark[active] - benchmark[active].mean()
