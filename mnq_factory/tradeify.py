@@ -37,7 +37,7 @@ class Account:
     long_only: bool = False
 
 
-def _validate_accounts(accounts):
+def _validate_accounts(accounts, *, check_directions=True):
     if not 1 <= len(accounts) <= 5:
         raise ValueError("portfolio must contain 1–5 funded accounts")
     strategies = {}
@@ -53,10 +53,11 @@ def _validate_accounts(accounts):
             raise ValueError("copied strategies must use the same instrument and direction policy")
     if sum(a.contracts for a in accounts if a.symbol == "MNQ") > 6:
         raise ValueError("portfolio MNQ contract limit is 6")
-    for group in set(GROUP.values()):
-        members = [a for a in accounts if GROUP[a.symbol] == group]
-        if len({a.strategy for a in members}) > 1 and not all(a.long_only for a in members):
-            raise ValueError("different strategies in the same product group must be long-only")
+    if check_directions:
+        for group in set(GROUP.values()):
+            members = [a for a in accounts if GROUP[a.symbol] == group]
+            if len({a.strategy for a in members}) > 1 and not all(a.long_only for a in members):
+                raise ValueError("different strategies in the same product group must be long-only")
 
 
 def _session_arrays(accounts, history):
@@ -78,7 +79,7 @@ def _session_arrays(accounts, history):
 
 
 class _FlexState:
-    def __init__(self, paths, accounts):
+    def __init__(self, paths, accounts, *, v08_reserve=None):
         rules = [RULES[a.size] for a in accounts]
         self.drawdown, self.threshold, self.cap = (
             np.array([getattr(r, name) for r in rules])
@@ -91,6 +92,7 @@ class _FlexState:
         self.wins = np.zeros(shape, dtype=int)
         self.paid_before = np.zeros(shape, dtype=bool)
         self.cooldown = np.zeros(shape, dtype=int)
+        self.v08_reserve = v08_reserve
 
     def step(self, close, low, replacement_delay):
         active = self.cooldown == 0
@@ -102,9 +104,13 @@ class _FlexState:
         )
         self.wins += trading & (close >= self.threshold)
         amount = np.minimum(self.balance / 2, self.cap)
+        if self.v08_reserve is not None:
+            amount = np.minimum(amount, self.balance - LOCKED_FLOOR - self.v08_reserve)
         pay = (trading & (self.wins >= WINNING_DAYS) &
                (~self.paid_before | (self.balance > self.cycle_start)) &
                (amount > 0) & (self.balance - amount > LOCKED_FLOOR))
+        if self.v08_reserve is not None:
+            pay &= (amount >= 250) & (self.paid_before | (self.balance >= self.drawdown + LOCKED_FLOOR))
         self.balance -= np.where(pay, amount, 0)
         self.floor[pay] = LOCKED_FLOOR
         self.wins[pay] = 0

@@ -1,7 +1,8 @@
-"""V13-calibrated proxy for the separate-account Tradeify comparison."""
+"""Separate-account Tradeify comparison using the historical RAW V13 ledger."""
 
 import argparse
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -10,9 +11,7 @@ from .tradeify import Account, LIVE_HAIRCUT, SESSIONS_PER_YEAR, _FlexState, _val
 
 
 V13_DATES = pd.bdate_range("2020-01-02", "2026-09-28")
-V13_TRADE_COUNT = 936
-V13_NET = 26_295.09
-V13_DRAWDOWN = 641.41
+DEFAULT_LEDGER = Path(__file__).resolve().parents[1] / "data" / "tradeify-v13-raw.csv"
 WINDOW = 504
 BLOCKS = (60, 120)
 PATHS_PER_BLOCK = 300
@@ -20,40 +19,45 @@ TRADER_SHARE = .8
 EXTRA_SLIPPAGE = 6.0
 OVERHEAD_PER_DAY = 157 * 12 / SESSIONS_PER_YEAR
 REPLACEMENT_DELAY = 20
+V08_RESERVE = 1500.0
+V08_MAE_FEE = 3.0
 TIER_PROFILES = {"A": (5_000, 1.8), "B": (3_500, 1.3)}
 
 
 def eod_drawdown(close, axis=0):
     equity = np.cumsum(close, axis=axis)
-    return (np.maximum.accumulate(equity, axis=axis).clip(min=0) - equity).max(axis=axis)
+    return (np.maximum(0, np.maximum.accumulate(equity, axis=axis)) - equity).max(axis=axis)
 
 
-def calibrated_v13(seed=13):
-    rng = np.random.default_rng(seed)
-    active = rng.choice(len(V13_DATES), V13_TRADE_COUNT, replace=False)
-    trades = rng.standard_t(4, size=len(active))
-    trades -= trades.mean()
-    base = np.zeros(len(V13_DATES))
-    base[active] = V13_NET / V13_TRADE_COUNT
-    residual = np.zeros_like(base)
-    residual[active] = trades
-    hi = 1.
-    while eod_drawdown(base + hi * residual) < V13_DRAWDOWN:
-        hi *= 2
-    lo = 0.
-    for _ in range(60):
-        guess = (lo + hi) / 2
-        if eod_drawdown(base + guess * residual) < V13_DRAWDOWN:
-            lo = guess
-        else:
-            hi = guess
-    return base + hi * residual
+def load_ledger(path=DEFAULT_LEDGER):
+    ledger = pd.read_csv(path, dtype={"exit_date": str})
+    ledger["exit_date"] = pd.to_datetime(ledger["exit_date"], format="%Y%m%d")
+    numeric = ledger[["exit_hm", "pnl_usd", "mae_usd"]].to_numpy(dtype=float)
+    if (ledger.empty or ledger["exit_date"].isna().any() or
+        not ledger["exit_date"].isin(V13_DATES).all() or not np.isfinite(numeric).all() or
+        (ledger["mae_usd"] < 0).any()):
+        raise ValueError("invalid trades for the RAW V13 weekday window")
+    return ledger.sort_values(["exit_date", "exit_hm"])
 
 
-def sleeve_proxy(mnq, tier, seed):
+def ledger_sessions(ledger, *, live):
+    close = np.zeros(len(V13_DATES))
+    low = np.zeros_like(close)
+    for date, trades in ledger.groupby("exit_date", sort=False):
+        raw = trades["pnl_usd"].to_numpy()
+        pnl = adjust_closes(raw, live=live, traded=True)
+        trade_low = np.minimum(-trades["mae_usd"].to_numpy() - V08_MAE_FEE, np.minimum(raw, 0)) - EXTRA_SLIPPAGE
+        cumulative = np.cumsum(pnl)
+        idx = V13_DATES.get_loc(date)
+        close[idx] = cumulative[-1]
+        low[idx] = min(0, (np.r_[0, cumulative[:-1]] + trade_low).min())
+    return close, low
+
+
+def sleeve_proxy(mnq, trade_count, tier, seed):
     annual_net, sharpe = TIER_PROFILES[tier]
     rng = np.random.default_rng(seed)
-    active = rng.choice(len(mnq), V13_TRADE_COUNT, replace=False)
+    active = rng.choice(len(mnq), trade_count, replace=False)
     mean = annual_net / SESSIONS_PER_YEAR
     base = np.zeros_like(mnq)
     base[active] = mean * len(mnq) / len(active)
@@ -71,30 +75,32 @@ def sleeve_proxy(mnq, tier, seed):
     return base
 
 
-def block_indices(length, seed=42):
-    rng = np.random.default_rng(seed)
+def block_indices(length, seed=3):
     return np.concatenate([
-        (rng.integers(length - block + 1, size=(PATHS_PER_BLOCK, -(-2 * WINDOW // block), 1))
+        (np.random.default_rng(seed).integers(length - block + 1,
+                                             size=(PATHS_PER_BLOCK, -(-2 * WINDOW // block), 1))
          + np.arange(block)).reshape(PATHS_PER_BLOCK, -1)[:, :2 * WINDOW]
         for block in BLOCKS
     ])
 
 
-def adjust_closes(raw, *, live):
+def adjust_closes(raw, *, live, traded=None):
     positive = raw > 0
     net = np.where(positive & live, LIVE_HAIRCUT * raw, raw)
-    return net - EXTRA_SLIPPAGE * (raw != 0)
+    return net - EXTRA_SLIPPAGE * ((raw != 0) if traded is None else traded)
 
 
-def run_allocation(accounts, raw, indices, *, live):
-    _validate_accounts(accounts)
-    daily = np.column_stack([adjust_closes(raw[a.strategy], live=live) * a.contracts for a in accounts])
-    close = daily[indices]
-    state = _FlexState(len(indices), accounts)
+def run_allocation(accounts, sessions, indices, *, sensitivity_only=False):
+    _validate_accounts(accounts, check_directions=not sensitivity_only)
+    close, low = (
+        np.column_stack([sessions[a.strategy][i] * a.contracts for a in accounts])[indices]
+        for i in range(2)
+    )
+    state = _FlexState(len(indices), accounts, v08_reserve=V08_RESERVE)
     bust = np.zeros((2, len(indices)), dtype=bool)
     cash = np.zeros(len(indices))
-    for day, pnl in enumerate(close.transpose(1, 0, 2)):
-        breached, pay, amount = state.step(pnl, np.minimum(0, pnl), REPLACEMENT_DELAY)
+    for day, (pnl, adverse) in enumerate(zip(close.swapaxes(0, 1), low.swapaxes(0, 1))):
+        breached, pay, amount = state.step(pnl, adverse, REPLACEMENT_DELAY)
         bust[day // WINDOW] |= breached.any(axis=1)
         if day >= WINDOW:
             cash += np.where(pay, amount * TRADER_SHARE, 0).sum(axis=1)
@@ -108,12 +114,20 @@ def run_allocation(accounts, raw, indices, *, live):
     }
 
 
-def study(seed=13):
-    mnq = calibrated_v13(seed)
-    raw = {"mnq": mnq}
+def study(ledger_path=DEFAULT_LEDGER, seed=13):
+    ledger = load_ledger(ledger_path)
+    mnq = ledger.groupby("exit_date")["pnl_usd"].sum().reindex(V13_DATES, fill_value=0).to_numpy()
+    sleeves = {}
     for tier in TIER_PROFILES:
         for symbol, offset in (("mgc", 101), ("mes", 102)):
-            raw[f"{symbol}_{tier}"] = sleeve_proxy(mnq, tier, seed + offset)
+            sleeves[f"{symbol}_{tier}"] = sleeve_proxy(mnq, len(ledger), tier, seed + offset)
+    panels = {}
+    for live in (False, True):
+        panel = {"mnq": ledger_sessions(ledger, live=live)}
+        for sleeve, raw in sleeves.items():
+            pnl = adjust_closes(raw, live=live)
+            panel[sleeve] = pnl, np.minimum(0, pnl)
+        panels[live] = panel
     indices = block_indices(len(mnq))
     result = {}
     for size in (50_000, 150_000):
@@ -122,7 +136,7 @@ def study(seed=13):
             (tier, lots) for tier in TIER_PROFILES
             for lots in ((1, 1, 1), (2, 1, 1), (2, 2, 1), (2, 2, 2))
         ]:
-            accounts = [Account(size, "mnq", "MNQ", lot, long_only=True) for lot in lots]
+            accounts = [Account(size, "mnq", "MNQ", lot) for lot in lots]
             key = f"{size}-{''.join(map(str, lots))}"
             if tier:
                 accounts += [
@@ -130,18 +144,19 @@ def study(seed=13):
                     for symbol in ("MGC", "MES")
                 ]
                 key += f"-{tier}"
-            back = run_allocation(accounts, raw, indices, live=False)
-            live = run_allocation(accounts, raw, indices, live=True)
+            back, live = (run_allocation(accounts, panels[flag], indices, sensitivity_only=tier is not None)
+                          for flag in (False, True))
             result[key] = {
                 "back": back, "live": live,
-                "passes_live_gates": (
+                "sensitivity_only": tier is not None,
+                "passes_live_risk_gates": (
                     max(live["p95_eod_dd_startup"], live["p95_eod_dd_steady"]) <= 1500 and
                     max(live["bust_startup"], live["bust_steady"]) <= .10
                 ),
             }
     return {
         "seed": seed, "baseline": {
-            "weekdays": len(mnq), "closes": int(np.count_nonzero(mnq)),
+            "weekdays": len(mnq), "trades": len(ledger), "trade_days": ledger["exit_date"].nunique(),
             "raw_net": float(mnq.sum()), "raw_eod_dd": float(eod_drawdown(mnq)),
             "daily_sd": float(mnq.std(ddof=1)),
         }, "allocations": result,
@@ -150,9 +165,10 @@ def study(seed=13):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed", type=int, default=13, help="synthetic input seed, not bootstrap seed")
+    parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER, help="RAW V13 ledger CSV")
+    parser.add_argument("--seed", type=int, default=13, help="synthetic sleeve seed, not bootstrap seed")
     args = parser.parse_args()
-    print(json.dumps(study(args.seed), indent=2))
+    print(json.dumps(study(args.ledger, args.seed), indent=2))
 
 
 if __name__ == "__main__":
