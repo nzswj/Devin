@@ -15,20 +15,20 @@ one MES account (one micro each). All rows are within six MNQ contracts.
 
 | Separate allocation (MNQ lots by account) | Live P95 EOD DD | Live 2-year fleet bust | Steady $/day back / live |
 |---|---:|---:|---:|
-| 5×50K MNQ (1/1/1/1/1) | $1,714 / $1,628 | 2.00% / 5.83% | $37.90 / −$1.19 |
-| 5×50K mixed A (1/1/1) | $9,293 / $8,993 | 99.83% / 100.00% | $45.50 / −$1.91 |
-| 5×50K mixed B (1/1/1) | $11,094 / $10,865 | 100.00% / 100.00% | $36.76 / −$3.11 |
-| 5×50K mixed A (2/2/2) | $9,293 / $8,993 | 100.00% / 100.00% | $71.61 / $3.86 |
-| 5×50K mixed B (2/2/2) | $11,094 / $10,865 | 100.00% / 100.00% | $62.86 / $2.66 |
-| 5×150K MNQ (2/1/1/1/1) | $3,428 / $3,256 | 2.17% / 17.50% | $49.23 / −$2.51 |
-| 5×150K mixed A (1/1/1) | $9,293 / $8,993 | 75.00% / 89.67% | $47.28 / −$5.82 |
-| 5×150K mixed B (1/1/1) | $11,094 / $10,865 | 92.17% / 99.00% | $38.29 / −$6.20 |
-| 5×150K mixed A (2/2/2) | $9,293 / $8,993 | 76.00% / 92.00% | $72.22 / $2.89 |
-| 5×150K mixed B (2/2/2) | $11,094 / $10,865 | 92.67% / 99.17% | $63.22 / $2.52 |
+| 5×50K MNQ (1/1/1/1/1) | $1,714 / $1,962 | 2.00% / 5.83% | $37.90 / −$1.19 |
+| 5×50K mixed A (1/1/1) | $9,293 / $14,080 | 99.83% / 100.00% | $45.50 / −$1.91 |
+| 5×50K mixed B (1/1/1) | $11,094 / $17,942 | 100.00% / 100.00% | $36.76 / −$3.11 |
+| 5×50K mixed A (2/2/2) | $9,293 / $14,080 | 100.00% / 100.00% | $71.61 / $3.86 |
+| 5×50K mixed B (2/2/2) | $11,094 / $17,942 | 100.00% / 100.00% | $62.86 / $2.66 |
+| 5×150K MNQ (2/1/1/1/1) | $3,428 / $3,925 | 2.17% / 17.50% | $49.23 / −$2.51 |
+| 5×150K mixed A (1/1/1) | $9,293 / $14,080 | 75.00% / 89.67% | $47.28 / −$5.82 |
+| 5×150K mixed B (1/1/1) | $11,094 / $17,942 | 92.17% / 99.00% | $38.29 / −$6.20 |
+| 5×150K mixed A (2/2/2) | $9,293 / $14,080 | 76.00% / 92.00% | $72.22 / $2.89 |
+| 5×150K mixed B (2/2/2) | $11,094 / $17,942 | 92.67% / 99.17% | $63.22 / $2.52 |
 
 Intermediate mixed sizes (2/1/1 and 2/2/1) also failed. The one-lot 50K
 control clears the 10% bust limit but not the $1,500 drawdown limit in either
-window. Without the haircut, its P95 EOD drawdown was **$962 / $958** and
+window. Without the haircut, its P95 EOD drawdown was **$962 / $996** and
 no busts were observed in either 600-path window.
 
 ### Prior reference figures
@@ -98,8 +98,9 @@ python -m mnq_factory.tradeify_v13
   second 504 days. Failed slots return after 20 full weekdays. No
   evaluations, replacement fee, payout approval lag, or Elite transition.
   P95 EOD drawdown is the per-path worst individual account trading
-  drawdown before withdrawals or resets, not the bust calculation. Both
-  measurement windows must meet ≤10% fleet bust and ≤$1,500 P95 EOD DD.
+  drawdown before withdrawals or resets, not the bust calculation. The
+  trading equity peak carries from startup into steady. Both measurement
+  windows must meet ≤10% fleet bust and ≤$1,500 P95 EOD DD.
 - **Mixed sensitivity only:** synthetic one-micro MGC and MES assume 936
   close days, 0.2 raw daily correlation with MNQ, and no intraday adverse
   excursion beyond the close. Tier B targets 35% of a $10,000 proxy B

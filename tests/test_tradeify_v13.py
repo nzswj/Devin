@@ -111,6 +111,15 @@ def test_one_account_bust_counts_as_a_fleet_bust_not_as_multiple_paths():
     assert result["bust_steady"] == 0
 
 
+def test_steady_drawdown_carries_peak_from_startup_window():
+    pnl = np.zeros(2 * WINDOW)
+    pnl[0], pnl[WINDOW - 1], pnl[WINDOW] = 1000, -600, -950
+    accounts = [Account(50_000, "mnq", "MNQ", 1)]
+    result = run_allocation(accounts, {"mnq": (pnl, np.minimum(0, pnl))}, np.arange(len(pnl))[None, :])
+    assert result["p95_eod_dd_startup"] == 600
+    assert result["p95_eod_dd_steady"] == 1550
+
+
 def test_v08_first_payout_requires_trailing_floor_lock():
     accounts = [Account(50_000, "mnq", "MNQ", 1)]
     pnl = np.zeros(2 * WINDOW)

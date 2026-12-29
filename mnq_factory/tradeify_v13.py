@@ -24,9 +24,13 @@ V08_MAE_FEE = 3.0
 TIER_PROFILES = {"A": (5_000, 1.8), "B": (3_500, 1.3)}
 
 
-def eod_drawdown(close, axis=0):
+def _drawdown_series(close, axis):
     equity = np.cumsum(close, axis=axis)
-    return (np.maximum(0, np.maximum.accumulate(equity, axis=axis)) - equity).max(axis=axis)
+    return np.maximum(0, np.maximum.accumulate(equity, axis=axis)) - equity
+
+
+def eod_drawdown(close, axis=0):
+    return _drawdown_series(close, axis).max(axis=axis)
 
 
 def load_ledger(path=DEFAULT_LEDGER):
@@ -104,7 +108,8 @@ def run_allocation(accounts, sessions, indices, *, sensitivity_only=False):
         bust[day // WINDOW] |= breached.any(axis=1)
         if day >= WINDOW:
             cash += np.where(pay, amount * TRADER_SHARE, 0).sum(axis=1)
-    dd = eod_drawdown(close.reshape(len(indices), 2, WINDOW, len(accounts)), axis=2).max(axis=2)
+    drawdown = _drawdown_series(close, axis=1)
+    dd = drawdown.reshape(len(indices), 2, WINDOW, len(accounts)).max(axis=(2, 3))
     return {
         "p95_eod_dd_startup": float(np.quantile(dd[:, 0], .95)),
         "p95_eod_dd_steady": float(np.quantile(dd[:, 1], .95)),
