@@ -136,9 +136,17 @@ class SingleSlotArbiter:
             key = (day, group)
             group_losses[key] += int(net_pnl < 0)
             group_pnl[key] += net_pnl
+            dollar_limit = dollar_limits.get(group)
+            pnl = group_pnl[key]
             if (
                 (group in count_limits and group_losses[key] >= count_limits[group])
-                or (group in dollar_limits and group_pnl[key] <= -dollar_limits[group])
+                or (
+                    dollar_limit is not None
+                    and (
+                        pnl <= -dollar_limit
+                        or math.isclose(pnl, -dollar_limit, rel_tol=0.0, abs_tol=1e-9)
+                    )
+                )
             ):
                 halted.add(key)
 

@@ -89,6 +89,18 @@ def test_group_dollar_halt_counts_realized_winners_and_stays_latched():
     )
 
 
+def test_group_dollar_halt_at_exact_limit_despite_float_rounding():
+    bars, days = intraday([100] * 4)
+    config = ArbiterConfig(
+        costs=Costs(commission_per_side=0.61), group_loss_halt_dollars={"g": 2.22},
+    )
+    result = arbitrate(
+        bars, [EngineSpec("a", 0, group="g")], config, a=[1, 0, 1, 0],
+    )
+    assert result.signals.tolist() == [1, 0, 0, 0]
+    assert result.halted_groups == {(days[0], "g")}
+
+
 def test_direction_change_waits_for_exit_loss_to_be_known():
     bars, days = intraday([100, 100, 98, 90])
     result = arbitrate(
