@@ -9,7 +9,7 @@ import pytest
 
 from mnq_factory import cli
 from mnq_factory.backtest import Costs, backtest
-from mnq_factory.intraday import DatabentoProvider, LocalFileProvider, fetch_intraday
+from mnq_factory.intraday import DatabentoProvider, LocalFileProvider, fetch_intraday, read_roll_dates
 from mnq_factory.metrics import out_of_sample, yearly_capital
 from mnq_factory.scorecard import score
 from mnq_factory.strategies import BaselineDonchian
@@ -22,6 +22,35 @@ def minute_history(timestamps, prices=None):
         "timestamp": timestamps, "open": prices, "high": prices + 2,
         "low": prices - 1, "close": prices + 1, "volume": 2,
     })
+
+
+def test_gzip_15m_history_keeps_contract_symbols(tmp_path):
+    path = tmp_path / "bars.csv.gz"
+    minute_history(["2023-03-12 18:00", "2023-03-12 18:15"]).assign(
+        symbol=["MNQH3", "MNQM3"],
+    ).to_csv(path, index=False)
+    bars = fetch_intraday(LocalFileProvider(path, "15m"), date(2023, 3, 13), date(2023, 3, 13), "15m")
+    assert bars.symbol.tolist() == ["MNQH3", "MNQM3"]
+    coarse = fetch_intraday(LocalFileProvider(path, "15m"), date(2023, 3, 13), date(2023, 3, 13), "60m")
+    assert "symbol" not in coarse
+
+
+@pytest.mark.parametrize(("data", "expected"), [
+    ("ts,symbol\n2023-03-13,MNQM3\n2023-06-12,MNQU3\n", (date(2023, 3, 13), date(2023, 6, 12))),
+    ("ts,symbol\n", ()),
+    ("day,symbol\n2023-03-13,MNQM3\n", "ts column"),
+    ("ts\n2023-02-30\n", "ISO calendar dates"),
+    ("ts\n2023-03-13\n2023-03-13\n", "unique and sorted"),
+    ("ts\n2023-06-12\n2023-03-13\n", "unique and sorted"),
+])
+def test_read_roll_dates(tmp_path, data, expected):
+    path = tmp_path / "roll.csv"
+    path.write_text(data)
+    if isinstance(expected, str):
+        with pytest.raises(ValueError, match=expected):
+            read_roll_dates(path)
+    else:
+        assert read_roll_dates(path) == expected
 
 
 @pytest.mark.parametrize(("timeframe", "utc_hours", "opens", "volumes"), [

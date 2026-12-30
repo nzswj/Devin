@@ -7,8 +7,9 @@ from numbers import Integral
 
 import pandas as pd
 
-from .backtest import MULTIPLIER, Costs
+from .backtest import MULTIPLIER, TRADE_COLUMNS, BacktestResult, Costs
 from .data import session_dates, validate_bars
+from .stops import StagedStopConfig, StagedStopManager
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,14 @@ class ArbiterResult:
     active_engine: pd.Series
     daily_engine_trades: dict[tuple[pd.Timestamp, str], int]
     halted_groups: set[tuple[pd.Timestamp, str]]
+    execution: BacktestResult | None = None
+
+
+@dataclass(frozen=True)
+class IntradayExecution:
+    stop_distances: Mapping[str, pd.Series]
+    stop_configs: Mapping[str, StagedStopConfig]
+    flatten_at_open: pd.Series
 
 
 class SingleSlotArbiter:
@@ -105,12 +114,18 @@ class SingleSlotArbiter:
             raise ValueError("register at least one engine and use unique engine names")
         self._config = config
 
-    def arbitrate(self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series]) -> ArbiterResult:
+    def arbitrate(
+        self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series],
+        *, execution: IntradayExecution | None = None,
+    ) -> ArbiterResult:
         """An exit or direction change must fill flat before the slot is reassigned.
 
         Only the scheduled next session label is used before its open: entries must
         be eligible on the fill session, and blackout flattening takes effect at
         its first open. Prices and signals are never read ahead of their bar.
+
+        With intraday execution, requests are entries only; the standing stop
+        or scheduled flatten open exits the position before reassignment.
         """
         validate_bars(bars)
         if engine_signals.keys() != self._names:
@@ -120,6 +135,25 @@ class SingleSlotArbiter:
                 raise ValueError(f"signals for {name!r} must be a Series aligned to the bars")
             if not signals.isin((-1, 0, 1)).all():
                 raise ValueError(f"signals for {name!r} must be -1, 0, or 1")
+
+        if execution is not None:
+            schedule = execution.flatten_at_open
+            if "session" not in bars or not schedule.index.equals(bars.index) or not schedule.isin([True, False]).all():
+                raise ValueError("intraday execution requires an aligned boolean flatten schedule and sessions")
+            if execution.stop_distances.keys() != self._names or execution.stop_configs.keys() != self._names:
+                raise ValueError("provide stop distances and configs for every engine")
+            distances = {}
+            for name, distance in execution.stop_distances.items():
+                if not distance.index.equals(bars.index):
+                    raise ValueError("stop distances must align with bars")
+                requested = distance[engine_signals[name].ne(0)]
+                if not requested.map(lambda d: math.isfinite(d) and d > 0).all():
+                    raise ValueError("entry stop distances must be finite and positive")
+                distances[name] = distance.to_numpy()
+            managers = {name: StagedStopManager(cfg) for name, cfg in execution.stop_configs.items()}
+            flatten = schedule.to_numpy(dtype=bool)
+            fills = []
+            flattened_sessions = set()
 
         config = self._config
         count_limits = config.group_max_daily_losses or {}
@@ -161,7 +195,9 @@ class SingleSlotArbiter:
         side = target = 0
         entry_price = 0.0
         last = len(bars) - 1
-        for i, (day, opening, closing) in enumerate(zip(sessions, bars["open"], bars["close"])):
+        prices = bars[["open", "high", "low", "close"]].to_numpy()
+        timestamps = bars.index
+        for i, (day, (opening, high, low, closing)) in enumerate(zip(sessions, prices)):
             if owner is not None and not target:
                 record_close(owner, day, side * (opening - entry_price) * MULTIPLIER - roundtrip_cost)
                 owner = None
@@ -169,15 +205,49 @@ class SingleSlotArbiter:
                 owner = pending_owner
                 entry_price = opening
                 trades[day, owner.name] += 1
+                if execution is not None:
+                    entry_timestamp = timestamps[i]
+                    distance = distances[owner.name][i - 1]
+                    managers[owner.name].open_position(target, opening, opening - target * distance)
             side = target
 
             fill_day = sessions[i + 1] if i < last else day
             blackout = day in blackout_days or fill_day in blackout_days
+            if execution is not None and flatten[i]:
+                flattened_sessions.add(day)
+            if execution is not None and owner is not None:
+                manager = managers[owner.name]
+                exit_price = reason = None
+                if flatten[i]:
+                    exit_price, reason = opening, "rth_flatten"
+                else:
+                    stop = manager.on_bar(high, low, closing)
+                    if stop.stopped:
+                        stop_price = stop.stop_price_checked
+                        exit_price = min(opening, stop_price) if side == 1 else max(opening, stop_price)
+                        reason = "stop"
+                if exit_price is not None:
+                    gross = side * (exit_price - entry_price) * MULTIPLIER
+                    net = gross - roundtrip_cost
+                    fills.append((entry_timestamp, timestamps[i], side, entry_price, exit_price,
+                                  gross, roundtrip_cost, net, owner.name, reason, day))
+                    record_close(owner, day, net)
+                    manager.reset()
+                    owner, side = None, 0
+                elif fill_day != day or i == last:
+                    raise ValueError("missing scheduled intraday flatten bar with an open position")
+
             target, pending_owner = 0, None
             if owner is not None:
-                if requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
+                if execution is not None or (
+                    requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout)
+                ):
                     target, pending_owner = side, owner
-            elif not blackout:
+            elif not blackout and (
+                execution is None or (
+                    i < last and fill_day == day and day not in flattened_sessions and not flatten[i + 1]
+                )
+            ):
                 for engine in self._engines:
                     request = requests[engine.name][i]
                     cap = engine.max_trades_per_day
@@ -194,9 +264,19 @@ class SingleSlotArbiter:
             if i == last and owner is not None:
                 record_close(owner, day, side * (closing - entry_price) * MULTIPLIER - roundtrip_cost)
 
+        backtest_result = None
+        if execution is not None:
+            frame = pd.DataFrame(fills, columns=[*TRADE_COLUMNS, "engine", "exit_reason", "session"])
+            frame = frame.astype({
+                "entry_date": timestamps.dtype, "exit_date": timestamps.dtype, "side": int,
+                **dict.fromkeys(TRADE_COLUMNS[3:], float), "session": sessions.dtype,
+            })
+            daily = frame.groupby("session")["net_pnl"].sum().reindex(sessions.unique(), fill_value=0.0)
+            backtest_result = BacktestResult(frame.drop(columns="session"), daily.rename("daily_pnl"))
         return ArbiterResult(
             pd.Series(targets, index=bars.index, name="signals", dtype=int),
             pd.Series(owners, index=bars.index, name="active_engine", dtype=object),
             dict(trades),
             halted,
+            backtest_result,
         )

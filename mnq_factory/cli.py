@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .backtest import Costs
 from .data import fetch_bars
-from .intraday import INTRADAY_PROVIDERS, INTRADAY_TIMEFRAMES, MINUTES, ProviderOptions, fetch_intraday
+from .intraday import INTRADAY_PROVIDERS, INTRADAY_TIMEFRAMES, MINUTES, ProviderOptions, fetch_intraday, read_roll_dates
 from .scorecard import QCReproduction, score
 from .strategies import BaselineDonchian
 from .strategy import get_strategy, load_strategy
@@ -23,7 +23,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--timeframe", type=str.lower, choices=("1d", *INTRADAY_TIMEFRAMES), default="1d")
     parser.add_argument("--provider", choices=("yahoo", *INTRADAY_PROVIDERS),
                         help="Yahoo by default for 1d; choose an intraday provider explicitly")
-    parser.add_argument("--data-file", type=Path, help="CSV or Parquet for the local provider")
+    parser.add_argument("--data-file", type=Path, help="CSV, CSV.gz or Parquet for the local provider")
+    parser.add_argument("--roll-dates", type=Path, help="CSV with known roll dates in the ts column")
     parser.add_argument("--data-timeframe", type=str.lower, choices=tuple(MINUTES),
                         help="bar interval of the local file (default: 1m)")
     parser.add_argument("--data-timezone", help="timezone of naive local timestamps (default: America/New_York)")
@@ -52,7 +53,7 @@ def main(argv: list[str] | None = None) -> None:
         options = ProviderOptions(None if args.no_cache else args.cache_dir,
                                   args.data_file, args.data_timeframe, args.data_timezone)
         if args.timeframe == "1d":
-            if args.provider not in (None, "yahoo") or options.has_file_options:
+            if args.provider not in (None, "yahoo") or options.has_file_options or args.roll_dates:
                 raise ValueError("1d uses the Yahoo provider without file options")
             bars = fetch_bars(args.start, args.end, options.cache_dir)
         else:
@@ -61,6 +62,8 @@ def main(argv: list[str] | None = None) -> None:
                 raise ValueError(f"intraday requires an explicit --provider ({supported})")
             provider = INTRADAY_PROVIDERS[args.provider](options)
             bars = fetch_intraday(provider, args.start, args.end, args.timeframe)
+            if args.roll_dates is not None:
+                bars.attrs["roll_dates"] = read_roll_dates(args.roll_dates)
         card = score(bars, strategy, costs, args.trials, args.in_sample_fraction, qc)
         markdown = card.format_markdown()
         if args.md_out:

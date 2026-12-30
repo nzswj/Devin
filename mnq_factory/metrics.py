@@ -8,7 +8,7 @@ from scipy.stats import kurtosis, norm, skew
 
 from .backtest import MULTIPLIER, BacktestResult, Costs, backtest
 from .data import session_dates
-from .strategy import Strategy
+from .strategy import ExecutionStrategy, Strategy
 
 
 def yearly_capital(bars: pd.DataFrame) -> pd.Series:
@@ -118,7 +118,10 @@ def parameter_plateau(
 ) -> dict:
     results = []
     for variant in variants:
-        result = backtest(bars, strategy.generate_signals(bars, variant), costs)
+        result = (
+            strategy.run_backtest(bars, variant, costs) if isinstance(strategy, ExecutionStrategy)
+            else backtest(bars, strategy.generate_signals(bars, variant), costs)
+        )
         changes = sum(params[key] != variant[key] for key in strategy.primary_params)
         results.append({"parameters": variant, "pf": profit_factor(result.trades["net_pnl"]), "changed": changes})
     count = len(results)
@@ -135,7 +138,7 @@ def parameter_plateau(
 
 def out_of_sample(
     bars: pd.DataFrame,
-    signals: pd.Series,
+    signals: pd.Series | BacktestResult,
     capital: pd.Series,
     costs: Costs,
     in_sample_fraction: float,
@@ -151,7 +154,15 @@ def out_of_sample(
     boundary = sessions.searchsorted(unique[boundary])
     for key, period in (("in_sample", slice(None, boundary)), ("out_of_sample", slice(boundary, None))):
         segment = bars.iloc[period]
-        simulation = backtest(segment, signals.iloc[period], costs)
+        if isinstance(signals, BacktestResult):
+            first, last = segment.index[[0, -1]]
+            trades = signals.trades
+            closed = trades["exit_date"].between(first, last)
+            if (trades.loc[closed, "entry_date"] < first).any():
+                raise ValueError("executed split requires positions to be flat at the boundary")
+            simulation = BacktestResult(trades.loc[closed], signals.daily_pnl.reindex(session_dates(segment).unique()))
+        else:
+            simulation = backtest(segment, signals.iloc[period], costs)
         days = simulation.daily_pnl.index
         result[key] = {
             "start": days[0].date().isoformat(),
@@ -183,9 +194,30 @@ def calculate_metrics(
     if trials is not None and (type(trials) is not int or trials < 1):
         raise ValueError("registered trials must be a positive integer")
     params = dict(strategy.default_params)
-    signals = strategy.generate_signals(bars, params)
-    baseline = backtest(bars, signals, costs)
-    stress = backtest(bars, signals, costs.doubled())
+    if isinstance(strategy, ExecutionStrategy):
+        baseline = signals = strategy.run_backtest(bars, params, costs)
+        stress = strategy.run_backtest(bars, params, costs.doubled())
+    else:
+        signals = strategy.generate_signals(bars, params)
+        baseline = backtest(bars, signals, costs)
+        stress = backtest(bars, signals, costs.doubled())
+    capital = yearly_capital(bars)
+    variants = parameter_variants(params, strategy.primary_params)
+    total_trials = trials + len(variants) if trials is not None else None
+    return {
+        "parameters": params,
+        **summarize_backtests(bars, baseline, stress, costs, total_trials),
+        "registered_trials": trials,
+        "total_trials": total_trials,
+        "plateau": parameter_plateau(bars, strategy, costs, params, variants),
+        "oos": out_of_sample(bars, signals, capital, costs, in_sample_fraction),
+    }
+
+
+def summarize_backtests(
+    bars: pd.DataFrame, baseline: BacktestResult, stress: BacktestResult, costs: Costs, total_trials: int | None,
+) -> dict:
+    """Score an already executed segment without rerunning signals or parameter trials."""
     capital = yearly_capital(bars)
     returns = daily_returns(baseline, capital)
     annual = returns.groupby(returns.index.year).sum()
@@ -198,10 +230,7 @@ def calculate_metrics(
     for value in annual:
         losing_run = losing_run + 1 if value < 0 else 0
         max_losing_run = max(losing_run, max_losing_run)
-    variants = parameter_variants(params, strategy.primary_params)
-    total_trials = trials + len(variants) if trials is not None else None
     return {
-        "parameters": params,
         "annual_return": annual_return,
         "monthly_return": annual_return / 12,
         "max_drawdown": max_dd,
@@ -211,8 +240,6 @@ def calculate_metrics(
         "stress_net_usd": float(stress.daily_pnl.sum()),
         "sharpe": sharpe(returns),
         "dsr": deflated_sharpe(returns, total_trials),
-        "registered_trials": trials,
-        "total_trials": total_trials,
         "recovery_days": recovery,
         "underwater_at_end": underwater,
         "round_trip_usd": 2 * costs.per_side,
@@ -231,6 +258,4 @@ def calculate_metrics(
             for year, value in annual.items()
         ],
         "trimmed": trim_winners(pnl),
-        "plateau": parameter_plateau(bars, strategy, costs, params, variants),
-        "oos": out_of_sample(bars, signals, capital, costs, in_sample_fraction),
     }
