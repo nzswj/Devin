@@ -86,16 +86,17 @@ def run(root, report, ledger):
     configs = tuple(replace(ThreeEngineArbiter1m(), **params) for _, params in TRIALS)
     if len(set(configs)) != N_WAVE or len(configs) != N_WAVE:
         raise ValueError("expected four distinct Wave 19 trials")
+    minutes, rolls = wave13.wave12.load(root)
+    wave13._check_dates(minutes, IS)
+    capital = yearly_capital(minutes)
+    signals = configs[0].prepare(minutes)
+
     for trial, (config, (rule, _)) in enumerate(zip(configs, TRIALS), 1):
         notes = dict(phase="sealed IS grid", trial=trial, rule=rule, parameters=asdict(config))
         ledger.record_wave(WAVE, config.name, 1, json.dumps(notes, sort_keys=True), wave_limit=N_WAVE)
     if ledger.total_trials != LOCKED_M:
         raise ValueError("Wave 19 IS trial registrations do not reconcile")
 
-    minutes, rolls = wave13.wave12.load(root)
-    wave13._check_dates(minutes, IS)
-    capital = yearly_capital(minutes)
-    signals = configs[0].prepare(minutes)
     rows, locked = [], None
     for trial, config in enumerate(configs, 1):
         results = tuple(config.replay(minutes, signals, rolls, cost) for cost in (COSTS, COSTS.doubled()))

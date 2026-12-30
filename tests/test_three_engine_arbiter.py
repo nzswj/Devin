@@ -231,6 +231,11 @@ def test_wave19_seals_four_registered_trials_and_only_certifies_the_best_pass(tm
     ledger = TrialLedger(tmp_path / "trials.json")
     report = tmp_path / "scorecard.md"
     evaluated, certified = [], []
+    monkeypatch.setattr(wave.wave12, "load", lambda _: (raw.iloc[:1], ()))
+    with pytest.raises(ValueError, match="expected complete execution sessions"):
+        wave19.run(tmp_path, report, ledger)
+    assert ledger.total_trials == 323
+    assert ledger.wave_trials(wave19.WAVE) == 0
     monkeypatch.setattr(wave.wave12, "load", lambda _: (raw, ()))
     monkeypatch.setattr(ThreeEngineArbiter1m, "prepare", lambda *_: None)
     monkeypatch.setattr(ThreeEngineArbiter1m, "replay", lambda self, *args: self)
