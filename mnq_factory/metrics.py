@@ -160,7 +160,11 @@ def out_of_sample(
             "pf": profit_factor(simulation.trades["net_pnl"]),
             "annual_return": float(daily_returns(simulation, capital).sum() / elapsed_years(days)),
         }
-    before, after = result["in_sample"], result["out_of_sample"]
+    return holdout_retention(result["in_sample"], result["out_of_sample"])
+
+
+def holdout_retention(before: dict, after: dict) -> dict:
+    result = {"in_sample": before, "out_of_sample": after, "pf_retention": None, "return_retention": None}
     if before["pf"] > 0:
         if not math.isinf(before["pf"]):
             result["pf_retention"] = after["pf"] / before["pf"]
@@ -187,6 +191,21 @@ def calculate_metrics(
     baseline = backtest(bars, signals, costs)
     stress = backtest(bars, signals, costs.doubled())
     capital = yearly_capital(bars)
+    variants = parameter_variants(params, strategy.primary_params)
+    total_trials = trials + len(variants) if trials is not None else None
+    return {
+        **summarize_results(baseline, capital, costs, stress.trades["net_pnl"], total_trials),
+        "stress_net_usd": float(stress.daily_pnl.sum()),
+        "parameters": params,
+        "registered_trials": trials,
+        "plateau": parameter_plateau(bars, strategy, costs, params, variants),
+        "oos": out_of_sample(bars, signals, capital, costs, in_sample_fraction),
+    }
+
+
+def summarize_results(
+    baseline: BacktestResult, capital: pd.Series, costs: Costs, stress_pnl: pd.Series, total_trials: int | None,
+) -> dict:
     returns = daily_returns(baseline, capital)
     annual = returns.groupby(returns.index.year).sum()
     years = elapsed_years(returns.index)
@@ -198,20 +217,16 @@ def calculate_metrics(
     for value in annual:
         losing_run = losing_run + 1 if value < 0 else 0
         max_losing_run = max(losing_run, max_losing_run)
-    variants = parameter_variants(params, strategy.primary_params)
-    total_trials = trials + len(variants) if trials is not None else None
     return {
-        "parameters": params,
         "annual_return": annual_return,
         "monthly_return": annual_return / 12,
         "max_drawdown": max_dd,
         "return_drawdown": annual_return / max_dd if max_dd else (math.inf if annual_return > 0 else 0.0),
         "pf": profit_factor(pnl),
-        "stress_pf": profit_factor(stress.trades["net_pnl"]),
-        "stress_net_usd": float(stress.daily_pnl.sum()),
+        "stress_pf": profit_factor(stress_pnl),
+        "stress_net_usd": float(stress_pnl.sum()),
         "sharpe": sharpe(returns),
         "dsr": deflated_sharpe(returns, total_trials),
-        "registered_trials": trials,
         "total_trials": total_trials,
         "recovery_days": recovery,
         "underwater_at_end": underwater,
@@ -231,6 +246,4 @@ def calculate_metrics(
             for year, value in annual.items()
         ],
         "trimmed": trim_winners(pnl),
-        "plateau": parameter_plateau(bars, strategy, costs, params, variants),
-        "oos": out_of_sample(bars, signals, capital, costs, in_sample_fraction),
     }
