@@ -24,9 +24,9 @@ reading or writing the cache.
 For intraday backtests, use `--timeframe 1m`, `5m`, `15m`, `30m`, `60m`, or `4h` and choose
 `--provider local` or `--provider databento`. See the
 [intraday data guide](mnq_factory/DATA_SOURCES.md) for setup, file formats and
-limitations. Future waves use the 1m magnifier: it is automatic with the
-`5m`, `15m`, and `30m` CLI signal timeframes. Other timeframes remain for
-historical comparisons only.
+limitations. Future waves use the 1m magnifier: it is automatic with a 1m
+source and `5m`, `15m`, or `30m` CLI signal bars. Pre-aggregated exports
+and other timeframes remain available for historical comparisons only.
 
 ## Plug in a strategy
 

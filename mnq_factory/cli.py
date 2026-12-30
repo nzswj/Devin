@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> None:
                 supported = ", ".join(INTRADAY_PROVIDERS)
                 raise ValueError(f"intraday requires an explicit --provider ({supported})")
             provider = INTRADAY_PROVIDERS[args.provider](options)
-            if args.timeframe in ("5m", "15m", "30m"):
+            if provider.timeframe == "1m" and args.timeframe in ("5m", "15m", "30m"):
                 bars_1m = fetch_intraday(provider, args.start, args.end, "1m")
                 bars = aggregate_minutes(bars_1m, args.timeframe)
             else:
