@@ -56,14 +56,8 @@ def _maximum(value, redline, target, champion):
     return _status(value > redline, value <= target, value <= champion, value <= 1.05 * target)
 
 
-def evaluate(metrics: dict, qc: QCReproduction | None = None) -> tuple[dict, dict, str]:
-    m = metrics
-    plateau, oos, trimmed = m["plateau"], m["oos"], m["trimmed"]
-    after = oos["out_of_sample"]
-    plateau_pass = _ge(plateau["fraction_pf_130"], 0.7) and not plateau["isolated"]
-    oos_pass = _ge(oos["pf_retention"], 0.7) and _ge(oos["return_retention"], 0.7)
-
-    rows = {
+def in_sample_statuses(m: dict) -> dict:
+    return {
         "annual_return": _minimum(m["annual_return"], 0.18, 0.22, 0.35),
         "max_drawdown": _maximum(m["max_drawdown"], 0.22, 0.20, 0.15),
         "return_drawdown": _minimum(m["return_drawdown"], 1.0, 1.3, 2.0),
@@ -89,6 +83,18 @@ def evaluate(metrics: dict, qc: QCReproduction | None = None) -> tuple[dict, dic
             m["profitable_year_fraction"] >= 0.8 and m["worst_year_return"] >= 0,
             m["profitable_year_fraction"] >= 0.7 * 0.95,
         ),
+    }
+
+
+def evaluate(metrics: dict, qc: QCReproduction | None = None) -> tuple[dict, dict, str]:
+    m = metrics
+    plateau, oos, trimmed = m["plateau"], m["oos"], m["trimmed"]
+    after = oos["out_of_sample"]
+    plateau_pass = _ge(plateau["fraction_pf_130"], 0.7) and not plateau["isolated"]
+    oos_pass = _ge(oos["pf_retention"], 0.7) and _ge(oos["return_retention"], 0.7)
+
+    rows = {
+        **in_sample_statuses(m),
         "plateau": _status(
             plateau["isolated"], plateau_pass,
             _ge(plateau["fraction_pf_140"], 0.8) and plateau["no_axial_cliff"], False,
