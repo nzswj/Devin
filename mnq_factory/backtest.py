@@ -55,7 +55,7 @@ class BacktestResult:
 class _MagnifiedEntries:
     state: "_ArbiterState"
     sessions: pd.DatetimeIndex
-    requests: Mapping[str, tuple[np.ndarray, np.ndarray, float]]
+    requests: Mapping[str, tuple[np.ndarray, np.ndarray, float | None]]
     decision_rows: np.ndarray
     flatten: np.ndarray
     new_session: np.ndarray
@@ -116,6 +116,7 @@ def backtest_magnified(
     arbiter: "SingleSlotArbiter | None" = None,
     engine_orders: "Mapping[str, EngineOrders] | None" = None,
     flatten_at: time | None = None,
+    entry_window: tuple[time, time] | None = None,
 ) -> BacktestResult:
     """Replay raw 1m bars; signal bars use opening timestamps like fetch_intraday.
 
@@ -125,7 +126,9 @@ def backtest_magnified(
 
     In arbiter mode use fresh entry requests instead of persistent targets.
     Each request is eligible once, at the next consecutive bucket's open.
-    Brackets are set from the actual fill; flatten_at is a daily ET deadline.
+    Brackets are set from the actual fill; a None reward leaves only the stop.
+    flatten_at is a daily ET deadline and entry_window bounds actual fills
+    inclusively in ET.
     """
     validate_bars(bars_1m)
     validate_bars(signal_bars)
@@ -185,15 +188,24 @@ def backtest_magnified(
         decision_rows = np.full(len(minute_index), -1, dtype=int)
         decision_rows[available[eligible]] = previous[eligible]
         local = minute_index.tz_convert(EXCHANGE_TZ)
-        deadline = flatten_at.hour * 3600 + flatten_at.minute * 60 + flatten_at.second + flatten_at.microsecond / 1e6
+        clock = local.hour * 3600 + local.minute * 60
+
+        def seconds(value: time) -> float:
+            return value.hour * 3600 + value.minute * 60 + value.second + value.microsecond / 1e6
+
+        if entry_window is not None:
+            start, end = entry_window
+            if any(not isinstance(bound, time) or bound.tzinfo is not None for bound in (start, end)) or start > end:
+                raise ValueError("entry_window requires ordered, timezone-naive ET times")
+            decision_rows[(clock < seconds(start)) | (clock > seconds(end))] = -1
         entries = _MagnifiedEntries(
-            state, sessions, requests, decision_rows, local.hour * 3600 + local.minute * 60 >= deadline,
+            state, sessions, requests, decision_rows, clock >= seconds(flatten_at),
             np.r_[False, sessions[1:] != sessions[:-1]],
         )
         staged = StagedStopManager(staged_stop_config), None, expand(atr, "atr", lag=True)
     else:
-        if engine_orders is not None or flatten_at is not None:
-            raise ValueError("engine_orders and flatten_at require an arbiter")
+        if engine_orders is not None or flatten_at is not None or entry_window is not None:
+            raise ValueError("engine_orders, flatten_at and entry_window require an arbiter")
         shifted = _position_targets(signals, signal_index)
         targets[first_minute] = shifted[bucket[first_minute]]
     if staged_stop_config is not None and arbiter is None:
@@ -265,7 +277,7 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
                     _, risks, reward = entries.requests[owner.name]
                     risk = risks[row]
                     manager.open_position(side, opening, opening - side * risk)
-                    bracket_target = opening + side * risk * reward
+                    bracket_target = opening + side * risk * reward if reward is not None else np.nan
                     entries.state.record_fill(owner, session)
                 elif manager is not None:
                     manager.open_position(side, opening, initial[i])

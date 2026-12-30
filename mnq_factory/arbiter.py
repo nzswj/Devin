@@ -100,10 +100,10 @@ class EngineOrders:
 
     entries: pd.Series
     risk_points: pd.Series
-    reward_r: float
+    reward_r: float | None
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.reward_r) or self.reward_r <= 0:
+        if self.reward_r is not None and (not math.isfinite(self.reward_r) or self.reward_r <= 0):
             raise ValueError("reward_r must be finite and positive")
 
 
