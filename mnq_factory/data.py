@@ -20,14 +20,15 @@ def session_dates(bars: pd.DataFrame) -> pd.DatetimeIndex:
 
 
 def contract_switches(bars: pd.DataFrame) -> pd.Series | None:
-    column = next((name for name in ("symbol", "instrument_id") if name in bars), None)
-    if column is None:
-        return None
-    contracts = bars[column]
-    if contracts.isna().any():
-        raise ValueError(f"{column} must identify the contract on every bar")
-    switches = contracts.ne(contracts.shift())
-    switches.iloc[:1] = False
+    switches = None
+    for column in ("symbol", "instrument_id"):
+        if column in bars:
+            contracts = bars[column]
+            if contracts.isna().any():
+                raise ValueError(f"{column} must identify the contract on every bar")
+            changed = contracts.ne(contracts.shift())
+            changed.iloc[:1] = False
+            switches = changed if switches is None else switches | changed
     return switches
 
 

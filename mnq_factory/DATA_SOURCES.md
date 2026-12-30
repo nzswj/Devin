@@ -29,8 +29,8 @@ uses the Sunday evening open of the first MNQ session. Both are quoted in index
 points; NQ proxy P&L uses the MNQ multiplier of $2/point (one-tenth of NQ's
 multiplier), not a division of the price. NQ proxy volume is not MNQ volume.
 
-The report counts transitions by dated `symbol`, falling back to
-`instrument_id`. On a detected switch the simulator closes any open position at
+The report counts transitions in either `symbol` or `instrument_id` when
+available. On a detected switch the simulator closes any open position at
 the old contract's last close, with exit costs. The next bar can open a new
 trade if requested. Raw price gaps remain visible to indicators; use
 contract-aware indicators and validate the history before using a score for
