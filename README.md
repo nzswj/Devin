@@ -75,6 +75,54 @@ bar and each subsequent completed bar. A tighter stop is first checked on the
 next bar. A touch reports a stop trigger, not a fill price; in the factory,
 emit a flat target for the next open.
 
+### Track 3: RTH dual-regime research
+
+Append missing final trials 29–30 to the existing Track 3 IS ledger
+on the Databento release:
+
+```sh
+python -m mnq_factory.dual_regime_research \
+  --bars /home/ubuntu/data/mnq/mnq_5m_2020_2026.csv.gz \
+  --rolls /home/ubuntu/data/mnq/mnq_roll_dates.csv \
+  --ledger /home/ubuntu/data/mnq/track3-is.jsonl
+```
+
+Research is limited to 2020–2023; the runner does not compute a holdout,
+plateau verdict, or V1.2 certification. It emits the exact parameters, V1.2
+yearly-B returns (including individual years), worst daily-equity drawdown
+dates, and after-cost P&L by the engine that owned each fill. A completed
+opening range at or above the daily-ATR-normalized width threshold is
+breakout-only; below it, only mean reversion can enter. Both engines skip
+setups when the initial stop distance exceeds the configured fraction of
+the signal-close benchmark proxy. This gate does not cap realized losses
+when prices gap or an exit fills beyond the stop.
+The final two trials inherit Trial 25's settings and costs, changing only
+the entry risk cap to 3.5% and 4.0%. The runner doubles commission and
+slippage for stress and stops at the 30-trial cap. Additional distinct
+plateau combinations also count toward the registered V1.2 trial total.
+
+To evaluate the frozen Trial 29 once, use a new report path:
+
+```sh
+python -m mnq_factory.dual_regime_certification \
+  --bars /home/ubuntu/data/mnq/mnq_5m_2020_2026.csv.gz \
+  --rolls /home/ubuntu/data/mnq/mnq_roll_dates.csv \
+  --ledger /home/ubuntu/data/mnq/track3-is.jsonl \
+  --report /home/ubuntu/data/mnq/track3-trial29-certification.json
+```
+
+The report checkpoints the freeze and IS plateau before the holdout is
+opened. A plateau veto leaves OOS untouched. The final scorecard reuses
+the one holdout run and registers all distinct trials; the 30-trial DSR
+is shown only as a sensitivity check. QuantConnect remains independent.
+
+The replay uses weekday 09:30–15:55 ET bar starts and treats the last
+available RTH bar as a scheduled exit open: the preceding bar always
+requests flat, even on a shortened session or a missing late bar. Live
+use would require a known exchange schedule and a separate missing-feed
+fallback, not inference from future bars. Explicit vendor roll dates and
+the next weekday for weekend dates are blacked out.
+
 ## Conventions and limits
 
 - Targets execute at the next session's open. Positions are marked daily, and
