@@ -37,14 +37,11 @@ def _read_freeze(path: Path) -> tuple[dict, list[dict]]:
     return center, rows
 
 
-def _is_plateau(bars, strategy, center, rows, costs, center_run) -> dict:
+def _is_plateau(bars, strategy, center, rows, costs, center_pf) -> dict:
     params = center["parameters"]
     variants = parameter_variants(params, PLATEAU_AXES)
     if len(variants) != 26:
         raise ValueError("expected the 26 distinct neighbors of the frozen center")
-    center_pf = profit_factor(center_run.baseline.trades["net_pnl"])
-    if len(center_run.baseline.trades) != center["trades"] or not math.isclose(center_pf, center["pf"]):
-        raise ValueError("frozen center did not reproduce the IS ledger")
     known = [row["parameters"] for row in rows]
     if any(variant in known for variant in variants):
         raise ValueError("overlap with prior trials must be reconciled before evaluating the plateau")
@@ -172,7 +169,14 @@ def certify(bars_path: Path, rolls_path: Path, ledger: Path, report_path: Path) 
         is_strategy = DualRegimeRTHStrategy(is_calendar, costs)
         _audit_rolls(is_bars, is_calendar)
         is_run = simulate_trial(is_bars, is_strategy, params, costs)
-        plateau = _is_plateau(is_bars, is_strategy, center, prior_trials, costs, is_run)
+        is_summary = summarize_trial(is_bars, is_run, params, costs)
+        if (
+            is_summary["trades"] != center["trades"]
+            or not math.isclose(is_summary["pf"], center["pf"])
+            or not math.isclose(is_summary["annual_return"], center["annual_return"])
+        ):
+            raise ValueError("frozen center did not reproduce IS ledger trades, PF and annual return")
+        plateau = _is_plateau(is_bars, is_strategy, center, prior_trials, costs, is_summary["pf"])
         total = len(prior_trials) + plateau["neighbor_count"]
         report.update(phase="plateau_complete", plateau=plateau, registered_trials=total)
         _checkpoint(stream, report)
@@ -192,7 +196,7 @@ def certify(bars_path: Path, rolls_path: Path, ledger: Path, report_path: Path) 
         switches = _audit_rolls(full_bars, calendar)
         oos_run = simulate_trial(oos_bars, DualRegimeRTHStrategy(calendar, costs), params, costs, warmup=is_bars)
         oos_summary = summarize_trial(oos_bars, oos_run, params, costs, total)
-        holdout = _holdout(center, oos_summary, is_bars, oos_bars)
+        holdout = _holdout(is_summary, oos_summary, is_bars, oos_bars)
         report.update(phase="oos_complete", holdout=holdout, oos=oos_summary, validated_roll_switches=switches)
         _checkpoint(stream, report)
         combined = _combine_runs(is_run, oos_run)
