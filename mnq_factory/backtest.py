@@ -41,13 +41,21 @@ class BacktestResult:
     daily_pnl: pd.Series
 
 
-def backtest(bars: pd.DataFrame, signals: pd.Series, costs: Costs = Costs()) -> BacktestResult:
-    """Fill prior-close targets at the next open; liquidate at the final close."""
+def backtest(
+    bars: pd.DataFrame, signals: pd.Series, costs: Costs = Costs(), *, stop_fills: pd.Series | None = None,
+) -> BacktestResult:
+    """Fill prior-close targets at the next open, with optional resting stop executions."""
     validate_bars(bars)
     if not isinstance(signals, pd.Series) or not signals.index.equals(bars.index):
         raise ValueError("strategy signals must be a Series aligned to the bars")
     if not signals.isin((-1, 0, 1)).all():
         raise ValueError("strategy signals must be -1, 0, or 1")
+    if stop_fills is not None and (
+        not stop_fills.index.equals(bars.index)
+        or ((stop_fills < bars["low"]) | (stop_fills > bars["high"])).any()
+        or (stop_fills.notna() & signals.ne(0)).any()
+    ):
+        raise ValueError("stop fills must align with the bars, be inside their ranges, and leave a flat target")
 
     trades = []
     bar_pnl = []
@@ -60,8 +68,9 @@ def backtest(bars: pd.DataFrame, signals: pd.Series, costs: Costs = Costs()) -> 
         trades.append((entry_date, day, side, entry_price, price, gross, 2 * fee, gross - 2 * fee))
 
     targets = signals.shift(fill_value=0).astype(int)
-    for i, (day, opening, closing, target) in enumerate(
-        zip(bars.index, bars["open"], bars["close"], targets)
+    stop_prices = stop_fills.to_numpy() if stop_fills is not None else (None,) * len(bars)
+    for i, (day, opening, closing, target, stopped_at) in enumerate(
+        zip(bars.index, bars["open"], bars["close"], targets, stop_prices)
     ):
         pnl = side * (opening - previous_close) * MULTIPLIER if side else 0.0
         if target != side:
@@ -72,6 +81,12 @@ def backtest(bars: pd.DataFrame, signals: pd.Series, costs: Costs = Costs()) -> 
             if side:
                 entry_date, entry_price = day, opening
                 pnl -= fee
+        if pd.notna(stopped_at):
+            if not side:
+                raise ValueError("stop fill requires an open position")
+            close_trade(day, stopped_at)
+            pnl += side * (stopped_at - opening) * MULTIPLIER - fee
+            side = 0
         pnl += side * (closing - opening) * MULTIPLIER
         if i == len(bars) - 1 and side:
             close_trade(day, closing)
