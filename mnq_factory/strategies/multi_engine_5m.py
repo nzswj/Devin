@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pandas as pd
 from pandas.tseries.holiday import GoodFriday, USFederalHolidayCalendar
@@ -98,7 +100,11 @@ def simulate(
     def close_on_bar(i: int, side: int, opening: float, just_entered: bool) -> bool:
         if just_entered:
             manager.reset()
-            ticks = max(1, int(np.ceil(params["stop_atr"] * atr[i - 1] / TICK_SIZE)))
+            raw_ticks = params["stop_atr"] * atr[i - 1] / TICK_SIZE
+            nearest_tick = round(raw_ticks)
+            if math.isclose(raw_ticks, nearest_tick, rel_tol=0.0, abs_tol=4 * math.ulp(raw_ticks)):
+                raw_ticks = nearest_tick
+            ticks = max(1, math.ceil(raw_ticks))
             manager.open_position(side, opening, opening - side * ticks * TICK_SIZE)
         return manager.on_bar(high[i], low[i], close[i]).stopped
 

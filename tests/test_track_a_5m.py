@@ -64,6 +64,17 @@ def test_opening_range_waits_for_three_observed_bars_when_a_bar_is_missing():
     assert opening.loc[fourth] == -1
 
 
+def test_stop_grid_keeps_exact_tick_and_rounds_fractional_tick_outward():
+    bars = features(session())
+    bars["atr"] = 5.0
+    bars.loc[bars.index[4], "low"] = 99.0
+    variant = CENTER["stop_atr"] * 0.8
+    for stop_atr, exit_bar in ((variant, 5), (variant + 1e-6, 6)):
+        result = simulate(bars, dict(CENTER, stop_atr=stop_atr), RollBlackoutCalendar())
+        assert result.trades.iloc[0].entry_date == bars.index[4]
+        assert result.trades.iloc[0].exit_date == bars.index[exit_bar]
+
+
 def test_roll_date_next_weekday_and_actual_contract_switch_block_entries():
     raw = session()
     rolls = pd.DataFrame({"ts": ["2023-02-01", "2023-02-03"], "symbol": ["MNQH3", "MNQM3"]})
