@@ -89,7 +89,10 @@ class RthOrbGapStrategy(Strategy):
             symbols = bars["symbol"]
             if symbols.isna().any():
                 raise ValueError("contract symbols must not be missing")
-            blackouts.update(sessions[symbols.ne(symbols.shift()).to_numpy()][1:].unique())
+            switched = symbols.ne(symbols.shift()).fillna(False).to_numpy(dtype=bool)
+            if len(switched):
+                switched[0] = False
+            blackouts.update(sessions[switched].unique())
             ranges = ranges.where(groups["symbol"].nunique().eq(1))
             prior_close = prior_close.where(groups["symbol"].first().eq(groups["symbol"].last().shift()))
         if self._blackout_calendar is not None:
