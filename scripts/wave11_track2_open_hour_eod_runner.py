@@ -70,7 +70,11 @@ def is_gate(metrics):
 
 
 def simulations(strategy, minutes, bars, rolls, *, history=None):
-    orders, atr = strategy.orders(bars if history is None else pd.concat([history, bars]))
+    combined = bars
+    if history is not None:
+        combined = pd.concat([history, bars])
+        combined.attrs = dict(bars.attrs)
+    orders, atr = strategy.orders(combined)
     if history is not None:
         orders = replace(orders, entries=orders.entries.loc[bars.index], risk_points=orders.risk_points.loc[bars.index])
         atr = atr.loc[bars.index]

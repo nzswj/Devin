@@ -187,6 +187,21 @@ def test_is_failure_does_not_load_oos_run_plateau_or_restart_wave(tmp_path, monk
         wave.screen(tmp_path, work, ledger)
 
 
+def test_simulations_preserve_timeframe_when_is_and_oos_metadata_differ():
+    day = "2020-01-08"
+    raw = minutes(day, price=103.)
+    full = signal_bars()
+    history = full.loc[full["session"] < pd.Timestamp(day)].copy()
+    bars = full.loc[full["session"] == pd.Timestamp(day)].copy()
+    history.attrs["filtered_out_of_session"] = 2
+    bars.attrs["filtered_out_of_session"] = 3
+    strategy = OpeningHourEodRunnerStrategy(or_minutes=15, trend_ema=2, daily_atr_period=1)
+
+    baseline, stress = wave.simulations(strategy, raw, bars, (), history=history)
+
+    assert baseline.trades.entry_date.tolist() == stress.trades.entry_date.tolist() == [timestamp(day, "09:50")]
+
+
 def test_unlocked_holdout_runs_once_with_is_history_and_cumulative_dsr(tmp_path, monkeypatch):
     before_1m = pd.concat([minutes(day.isoformat(), end="09:34") for day in wave.IS])
     after_1m = pd.concat([minutes(day, end="09:34") for day in ("2024-01-02", "2026-11-25")])
