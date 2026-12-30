@@ -1,7 +1,9 @@
 # Wave 23 — fixed-target VWAP fade + opening drive, V1.2
 
 Sealed IS: 2020-01-02 through 2023-12-29. **N_wave = 4; cumulative M = 437 → 441.**
-One MNQ, 5m signals aggregated from raw 1m, resting 1m brackets, stop-first on ambiguous bars, 16:40 ET flat, 1 net loss halts both legs. Base costs: $0.62 commission and one tick slippage per side. Stops are capped at 1.5% of yearly B including modeled costs at the stop (gaps can exceed it).
+The same four preregistered configurations were replayed after correcting fixed-target fills at the opening price. No new trials were registered; cumulative M remains 441.
+
+One MNQ, 5m signals aggregated from raw 1m, resting 1m brackets, with targets already reached at the open filled at the opening price before intrabar checks; stop-first when intrabar touch order is ambiguous. 16:40 ET flat, 1 net loss halts both legs. Base costs: $0.62 commission and one tick slippage per side. Stops are capped at 1.5% of yearly B including modeled costs at the stop (gaps can exceed it).
 B uses the prior year-end raw close (first available raw open for 2020), × $2/point × 20%; P&L and drawdown are stitched without compounding; Sharpe uses daily equity.
 
 The 5-year V1.2 pass bar is not relaxed to fit four years of sealed IS. Plateau and OOS retention cannot be observed in the initial screen; both are required for full certification.

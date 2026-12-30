@@ -45,6 +45,20 @@ def test_fade_keeps_signal_target_and_stop_and_uses_stop_first_on_1m_tie():
 
 
 @pytest.mark.parametrize("side", [-1, 1])
+def test_fixed_target_gap_at_open_fills_before_later_stop_touch(side):
+    raw = minutes()
+    at = raw.index
+    opening, stop, target = 100. + side * 4, 100. - side * 2, 100. + side * 3
+    raw.loc[at[31], ["open", "high", "low"]] = [opening, max(opening, stop), min(opening, stop)]
+    result = replay(raw, {FADE: [(5, side, stop, target), (6, side, stop, target)]})
+    first = result.trades.iloc[0]
+    assert (first.entry_date, first.exit_date, first.exit_price) == (at[30], at[31], opening)
+    assert first.net_pnl > 0
+    assert result.trades["entry_date"].tolist() == [at[30], at[35]]
+    assert result.daily_pnl.sum() == pytest.approx(result.trades["net_pnl"].sum())
+
+
+@pytest.mark.parametrize("side", [-1, 1])
 def test_drive_limit_is_based_on_actual_fill_and_stays_fixed(side):
     raw = minutes()
     at = raw.index
@@ -138,4 +152,9 @@ def test_failed_is_leaves_holdout_sealed(tmp_path, monkeypatch):
     ledger = TrialLedger(tmp_path / "ledger.json")
     wave.run(tmp_path, report, ledger)
     assert "0/4 passed sealed IS" in report.read_text()
+    assert not list(tmp_path.glob("*oos-lock*"))
+    original_ledger = ledger.path.read_bytes()
+    wave.run(tmp_path, report, ledger, replay_registered=True)
+    assert "No new trials were registered; cumulative M remains 441." in report.read_text()
+    assert ledger.path.read_bytes() == original_ledger
     assert not list(tmp_path.glob("*oos-lock*"))

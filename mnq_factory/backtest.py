@@ -509,7 +509,10 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None, repl
                 )
             stop_hit = low <= stop if side == 1 else high >= stop
             limit_hit = high >= limit if side == 1 else low <= limit
-            if stop_hit:
+            fixed_limit_at_open = not np.isnan(bracket_stop) and side * (opening - limit) >= 0
+            if fixed_limit_at_open:
+                fill, exit_fee = opening, fee
+            elif stop_hit:
                 trigger = min(opening, stop) if side == 1 else max(opening, stop)
                 fill = trigger - side * slippage
                 exit_fee = costs.commission_per_side

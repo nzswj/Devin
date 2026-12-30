@@ -54,18 +54,42 @@ def history():
     )
 
 
-def register(ledger):
+def _prior_counts():
     entries = history()
     expected = Counter()
     for entry in entries:
         expected[entry["wave_id"]] += entry["trials"]
+    return entries, expected
+
+
+def _trial_notes(trial, config):
+    return dict(phase="sealed IS grid", trial=trial, parameters=asdict(config))
+
+
+def register(ledger):
+    entries, expected = _prior_counts()
     ledger.seed_if_empty(entries)
     if ledger.total_trials != PRIOR_M or any(ledger.wave_trials(wave) != n for wave, n in expected.items()):
         raise ValueError(f"expected an intact M={PRIOR_M} ledger; Wave 23 cannot be replayed")
     for trial, config in enumerate(TRIALS, 1):
-        notes = json.dumps(dict(phase="sealed IS grid", trial=trial, parameters=asdict(config)), sort_keys=True)
+        notes = json.dumps(_trial_notes(trial, config), sort_keys=True)
         ledger.record_wave(WAVE, config.name, 1, notes, wave_limit=GRID_LIMIT)
     return ledger.total_trials
+
+
+def _registered_is_total(ledger):
+    _, prior_counts = _prior_counts()
+    entries = json.loads(ledger.path.read_text(encoding="utf-8"))
+    expected = [_trial_notes(trial, config) for trial, config in enumerate(TRIALS, 1)]
+    registered = [json.loads(row["notes"]) for row in entries
+                  if row["wave_id"] == WAVE and row["trials"] == 1 and row["strategy"] == TRIALS[0].name]
+    counts = Counter()
+    for row in entries:
+        counts[row["wave_id"]] += row["trials"]
+    if (registered != expected or counts != prior_counts | Counter({WAVE: GRID_LIMIT})
+            or ledger.path.with_name(f"{ledger.path.name}.{WAVE}-oos-lock.json").exists()):
+        raise ValueError("expected the original Wave 23 registrations with the holdout still sealed")
+    return sum(counts.values())
 
 
 def _meets(metrics, checks):
@@ -109,12 +133,13 @@ def _results(config, minutes, bars, rolls, capital):
                  for costs in (shared.COSTS, shared.COSTS.doubled()))
 
 
-def _screen_report(rows, total):
+def _screen_report(rows, total, replay_registered=False):
     lines = [
         "# Wave 23 — fixed-target VWAP fade + opening drive, V1.2",
         "",
         f"Sealed IS: {shared.IS[0]} through {shared.IS[1]}. **N_wave = {len(rows)}; cumulative M = {PRIOR_M} → {total}.**",
-        "One MNQ, 5m signals aggregated from raw 1m, resting 1m brackets, stop-first on ambiguous bars, "
+        "One MNQ, 5m signals aggregated from raw 1m, resting 1m brackets, with targets already reached at the open "
+        "filled at the opening price before intrabar checks; stop-first when intrabar touch order is ambiguous. "
         "16:40 ET flat, 1 net loss halts both legs. Base costs: $0.62 commission and one tick slippage per side. "
         "Stops are capped at 1.5% of yearly B including modeled costs at the stop (gaps can exceed it).",
         "B uses the prior year-end raw close (first available raw open for 2020), × $2/point × 20%; "
@@ -126,6 +151,12 @@ def _screen_report(rows, total):
         "| Trial | Fade stretch | Drive body/range min | Fade fills | Drive fills |",
         "|---:|---:|---:|---:|---:|",
     ]
+    if replay_registered:
+        lines[3:3] = [
+            "The same four preregistered configurations were replayed after correcting fixed-target fills "
+            f"at the opening price. No new trials were registered; cumulative M remains {total}.",
+            "",
+        ]
     for trial, config, m in rows:
         lines.append(f"| {trial:02d} | {config.fade_stretch:.2f} | {config.drive_min_body:.2f} | "
                      f"{m['fills'][FADE]} | {m['fills'][DRIVE]} |")
@@ -243,10 +274,10 @@ def _certify(root, ledger, trial, config, before, baseline, minutes, rolls, capi
     return "\n".join(lines)
 
 
-def run(root, report, ledger):
+def run(root, report, ledger, *, replay_registered=False):
     minutes, rolls = shared.wave12.load(root)
     shared._check_dates(minutes, shared.IS)
-    total = register(ledger)
+    total = _registered_is_total(ledger) if replay_registered else register(ledger)
     bars = aggregate_minutes(minutes, "5m")
     capital = yearly_capital(minutes)
     rows, locked = [], None
@@ -260,12 +291,14 @@ def run(root, report, ledger):
             locked = trial, config, metrics, baseline
         print(f"Completed sealed IS trial {trial:02d}/{len(TRIALS)}: {'pass' if passed else 'fail'}", flush=True)
 
-    report_text = _screen_report(rows, total)
+    report_text = _screen_report(rows, total, replay_registered)
     if locked is None:
         report_text += (
             f"\n**淘汰 — 0/{len(rows)} passed sealed IS. No 2024–2026 OOS data loaded or evaluated.** "
             f"No plateau, active-day correlation, Tradeify 50K certification or QC reproduction. M remains {total}.\n"
         )
+    elif replay_registered:
+        report_text += "\n**Corrective replay was IS-only; OOS remains sealed.**\n"
     else:
         report_text += _certify(root, ledger, *locked, minutes, rolls, capital)
     report.write_text(report_text, encoding="utf-8")
@@ -276,8 +309,10 @@ def main():
     parser.add_argument("--data", type=Path, default=shared.DATA)
     parser.add_argument("--trial-ledger", type=Path, default=shared.LEDGER.with_name("mnq_wave23_trial_ledger.json"))
     parser.add_argument("--report", type=Path, default=REPORT)
+    parser.add_argument("--replay-registered", action="store_true",
+                        help="rerun only the existing sealed IS grid after an engine correction")
     args = parser.parse_args()
-    run(args.data, args.report, TrialLedger(args.trial_ledger))
+    run(args.data, args.report, TrialLedger(args.trial_ledger), replay_registered=args.replay_registered)
 
 
 if __name__ == "__main__":
