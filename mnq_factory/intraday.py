@@ -13,8 +13,8 @@ from .data import MNQ_LAUNCH, OHLC, validate_bars
 
 
 EXCHANGE_TZ = "America/New_York"
-MINUTES = {"1m": 1, "15m": 15, "60m": 60, "4h": 240}
-INTRADAY_TIMEFRAMES = ("15m", "60m", "4h")
+MINUTES = {"1m": 1, "5m": 5, "15m": 15, "60m": 60, "4h": 240}
+INTRADAY_TIMEFRAMES = ("5m", "15m", "60m", "4h")
 OHLCV = [*OHLC, "volume"]
 
 
@@ -40,7 +40,7 @@ class LocalFileProvider:
     timezone: str = EXCHANGE_TZ
 
     def load(self, start: date, end: date) -> pd.DataFrame:
-        if self.path.suffix.lower() == ".csv":
+        if self.path.name.lower().endswith((".csv", ".csv.gz")):
             data = pd.read_csv(self.path)
         elif self.path.suffix.lower() in {".parquet", ".pq"}:
             data = _read_parquet(self.path)
