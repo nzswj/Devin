@@ -7,10 +7,12 @@ import pytest
 from mnq_factory.arbiter import EngineOrders
 from mnq_factory.intraday import EXCHANGE_TZ, aggregate_minutes
 from mnq_factory.strategies.three_engine_arbiter import (
-    BREAKOUT, MOMENTUM, OPENING, PULLBACK, ThreeEngineArbiter1m, ThreeEngineSignals, prior_day_regimes,
+    BREAKOUT, MOMENTUM, OPENING, PULLBACK, ThreeEngineArbiter1m, ThreeEngineSignals, expanding_vol_pause,
+    prior_day_regimes,
 )
 from mnq_factory.trial_ledger import TrialLedger
 from scripts import wave13_three_engine_arbiter as wave
+from scripts import wave19_pr39_audit_vol_gate as wave19
 
 
 OHLC = ["open", "high", "low", "close"]
@@ -126,11 +128,62 @@ def test_prior_day_rth_indicators_match_formula_ignore_current_day_and_future_ro
     assert original["er20"].iloc[21] == pytest.approx(abs(window.iloc[-1] - window.iloc[0])
                                                      / window.diff().abs().sum())
     assert original["ann_vol20"].iloc[21] == pytest.approx(window.pct_change().std() * np.sqrt(252))
+    assert original["trend_return"].iloc[:21].isna().all()
+    assert original["trend_return"].iloc[21] == pytest.approx(window.iloc[-1] / window.iloc[0] - 1)
+    shorter = prior_day_regimes(aggregate_minutes(raw, "5m"), trend_lookback_sessions=2)
+    assert shorter["trend_return"].iloc[3] == pytest.approx(closes.iloc[2] / closes.iloc[0] - 1)
+
+
+def test_expanding_percentile_excludes_current_and_future_and_counts_only_valid_prior():
+    vol = pd.Series([.1, np.nan, .9, .83, np.nan, .92, .2])
+    result = expanding_vol_pause(vol, .90, 2)
+    assert result.tolist() == [False, False, False, True, False, True, False]
+    changed = vol.copy()
+    changed.iloc[4:] = 99.
+    pd.testing.assert_series_equal(result.iloc[:4], expanding_vol_pause(changed, .90, 2).iloc[:4])
+    assert not expanding_vol_pause(pd.Series([.3, .3]), .9, 1).any()
+    assert expanding_vol_pause(pd.Series([], dtype=float), .9, 2).empty
+
+
+@pytest.mark.parametrize("engine", [BREAKOUT, PULLBACK, MOMENTUM, OPENING])
+def test_vol_pause_prevents_new_entries_for_each_engine(engine):
+    days = ("2020-01-06", "2020-01-07", "2020-01-08", "2020-01-09")
+    raw = _raw(*days)
+    signals = _signals(raw, {engine: [(day, "09:45", 10) for day in days]}, vol=[.1, .9, .83, .2])
+    gated = ThreeEngineArbiter1m(vol_pause_expanding_pct=.90, vol_pause_min_obs=2)
+    entry_clock = "09:50" if engine == OPENING else "10:00"
+    assert gated.replay(raw, signals, []).trades.entry_date.tolist() == [
+        timestamp(day, entry_clock) for day in (days[0], days[1], days[3])
+    ]
+
+
+@pytest.mark.parametrize("engine", [MOMENTUM, OPENING])
+def test_short_gate_blocks_nonnegative_trend_only_for_shorts(engine):
+    days = ("2020-01-06", "2020-01-07", "2020-01-08", "2020-01-09", "2020-01-10")
+    raw = _raw(*days)
+    signals = _signals(raw, {engine: [(day, "09:45", 10) for day in days]})
+    order = signals.orders[engine]
+    signed = order.entries.copy()
+    signed.loc[[timestamp(day, "09:45") for day in days[:4]]] = -1
+    signals = replace(signals, orders={**signals.orders, engine: replace(order, entries=signed)},
+                      regimes=signals.regimes.assign(trend_return=[.1, 0., -.1, np.nan, .1]))
+    entry_clock = "09:50" if engine == OPENING else "10:00"
+    gated = ThreeEngineArbiter1m(short_require_downtrend=True).replay(raw, signals, [])
+    assert gated.trades.entry_date.tolist() == [timestamp(day, entry_clock) for day in days[2:]]
+    assert gated.trades.side.tolist() == [-1, -1, 1]
+
+    baseline = wave.grid()[0]
+    assert baseline.vol_pause_expanding_pct is None and not baseline.short_require_downtrend
+    off = baseline.replay(raw, signals, [])
+    assert off.trades.entry_date.tolist() == [timestamp(day, entry_clock) for day in days]
+    assert off.trades.side.tolist() == [-1, -1, -1, -1, 1]
 
 
 @pytest.mark.parametrize("kwargs", [{"max_losses_per_day": 0}, {"max_stop_pct_of_b": -1},
                                     {"chop_min_er20": 1.1}, {"vol_regime_max_ann_vol": np.nan},
-                                    {"dd_throttle_pct": 0}])
+                                    {"dd_throttle_pct": 0}, {"vol_pause_expanding_pct": np.nan},
+                                    {"vol_pause_expanding_pct": 1.1}, {"vol_pause_min_obs": 0},
+                                    {"short_require_downtrend": 1}, {"trend_lookback_sessions": -1}])
 def test_invalid_throttles(kwargs):
     with pytest.raises(ValueError, match=next(iter(kwargs))):
         ThreeEngineArbiter1m(**kwargs)
@@ -170,3 +223,45 @@ def test_wave13_seals_ten_trials_and_only_certifies_the_best_passing_trial(tmp_p
     assert ("OOS not evaluated" in report.read_text()) is not passes
     with pytest.raises(ValueError, match="must not be replayed"):
         wave.run(tmp_path, report, ledger)
+
+
+@pytest.mark.parametrize("passes", [False, True])
+def test_wave19_seals_four_registered_trials_and_only_certifies_the_best_pass(tmp_path, monkeypatch, passes):
+    raw = _raw(*map(str, wave19.IS))
+    ledger = TrialLedger(tmp_path / "trials.json")
+    report = tmp_path / "scorecard.md"
+    evaluated, certified = [], []
+    monkeypatch.setattr(wave.wave12, "load", lambda _: (raw, ()))
+    monkeypatch.setattr(ThreeEngineArbiter1m, "prepare", lambda *_: None)
+    monkeypatch.setattr(ThreeEngineArbiter1m, "replay", lambda self, *args: self)
+
+    def metrics(minutes, normal, doubled, costs, total, **kwargs):
+        assert total == ledger.total_trials == 327
+        assert ledger.wave_trials(wave19.WAVE) == 4
+        assert normal == doubled and minutes is raw
+        evaluated.append(normal)
+        m = {key: value for key, _, value, _, _ in wave.IS_BARS}
+        m.update(total_trials=total, without_best_year=.1, years_elapsed=4, stress_net_usd=1,
+                 trimmed={"pf": 1.1, "net_usd": 0})
+        trial = len(evaluated)
+        m["return_drawdown"] = float(trial)
+        m["dsr"] = .8 if passes and trial in (1, 3) else .79
+        return m
+
+    def certify(root, received, trial, config, *args, selection_m, wave_id, axes, plateau_wave):
+        assert len(evaluated) == 4 and received is ledger and selection_m == 327
+        assert wave_id == wave19.WAVE and plateau_wave == wave19.PLATEAU_WAVE and len(axes) == 6
+        assert config.max_stop_pct_of_b == .015
+        certified.append(trial)
+        return "\nOOS hook called\n"
+
+    monkeypatch.setattr(wave19, "summarize_backtests", metrics)
+    monkeypatch.setattr(wave, "_certification", certify)
+    wave19.run(tmp_path, report, ledger)
+    assert [config.vol_pause_expanding_pct for config in evaluated] == [.90, None, None, .90]
+    assert [config.short_require_downtrend for config in evaluated] == [False, True, False, True]
+    assert [config.max_stop_pct_of_b for config in evaluated] == [None, None, .015, None]
+    assert certified == ([3] if passes else [])
+    assert ("No Wave 19 OOS evaluation" in report.read_text()) is not passes
+    with pytest.raises(ValueError, match="must not be replayed"):
+        wave19.run(tmp_path, report, ledger)
