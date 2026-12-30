@@ -118,6 +118,21 @@ def test_prior_session_gate_and_overnight_uses_today_only_after_close():
     assert bars.index[overnight.exit].strftime("%Y-%m-%d %H:%M") == "2023-03-15 09:30"
 
 
+def test_ibs_entry_after_roll_uses_prior_contract_indicators_not_its_prices():
+    bars = _bars("2023-02-01", "2023-03-15")
+    _ohlc(bars, "2023-03-13", "15:45", [100, 101, 99, 99.25])
+    opening = pd.Timestamp("2023-03-14 09:30", tz=bars.index.tz)
+    closing = pd.Timestamp("2023-03-14 16:00", tz=bars.index.tz)
+    rolled = bars.index >= opening - pd.Timedelta(minutes=15)
+    bars.loc[rolled, "symbol"] = "MNQM3"
+    bars.loc[rolled, ["open", "high", "low", "close"]] += 1000
+    tape = _Tape(bars)
+    result = _execute(tape, _plans(tape)["P3_IBS_VOL"], Costs())
+    trades = result.trades.loc[result.trades.entry_date.eq(opening)]
+    assert trades.exit_date.tolist() == [closing]
+    assert trades.gross_pnl.tolist() == [0.]
+
+
 def test_nr7_breakout_and_gap_fade_use_previous_completed_session():
     bars = _bars("2023-02-01", "2023-03-15")
     _ohlc(bars, "2023-03-13", "15:45", [100, 101, 99, 99.25])
