@@ -28,7 +28,13 @@ from mnq_factory.strategies.noise_area_breakout import (
 
 START = pd.Timestamp("2020-01-01", tz=EXCHANGE_TZ)
 END = pd.Timestamp("2024-01-01", tz=EXCHANGE_TZ)
-GRID = tuple(product(("vwap", "vwap_band", "staged_stop"), (0.8, 1.0, 1.2, 1.5)))
+GRID = (
+    *product(("vwap", "vwap_band", "staged_stop"), (0.8, 1.0, 1.2, 1.5)),
+    ("staged_stop", 1.8),
+    ("staged_stop", 2.0),
+    ("vwap", 1.8),
+    ("vwap", 2.0),
+)
 
 
 def load_is_bars(path: Path, timeframe: str) -> pd.DataFrame:
