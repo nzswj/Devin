@@ -36,8 +36,7 @@ def _schedule(bars: pd.DataFrame, sessions: pd.DatetimeIndex) -> tuple[np.ndarra
     partial = [early[day] for day in sessions]
     last_fill = np.where(partial, 12 * 60 + 15, 15 * 60)
     carry_check = np.where(partial, 12 * 60 + 30, 15 * 60 + 30)
-    consecutive = np.r_[np.diff(bars.index) == pd.Timedelta(minutes=15), False]
-    return (minutes >= 9 * 60 + 30) & (minutes < last_fill) & consecutive, minutes == carry_check
+    return (minutes >= 9 * 60 + 30) & (minutes < last_fill), minutes == carry_check
 
 
 def _blackout(bars: pd.DataFrame, sessions: pd.DatetimeIndex, switches: np.ndarray) -> RollBlackoutCalendar:
@@ -125,7 +124,7 @@ class CompressionBreakoutVwapPullback15m(Strategy):
                     requests[i, owner] = 1
                     owners[i] = owner
             elif i >= earliest and can_enter[i] and not blocked[i] and permitted[i] and raw[i].any():
-                if last_session is not None and last_session == sessions[i + 1]:
+                if last_session is not None and last_session == sessions[i]:
                     continue
                 requests[i] = raw[i]
                 owner, fill = (0 if raw[i, 0] else 1), i + 1

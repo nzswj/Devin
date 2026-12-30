@@ -39,6 +39,19 @@ def test_signals_do_not_read_future_prices():
     pd.testing.assert_series_equal(targets.iloc[:split - 1], strategy.generate_signals(bars.iloc[:split], params).iloc[:-1])
 
 
+def test_entry_does_not_depend_on_next_bar_availability(monkeypatch):
+    strategy = CompressionBreakoutVwapPullback15m()
+    bars = _bars(["2022-01-03"], periods=5)
+    panel = pd.DataFrame({"compression_breakout": [0, 1, 0, 0, 0], "vwap_trend_pullback": 0,
+                          "atr": 1.0, "ema": 1000.0}, index=bars.index)
+    monkeypatch.setattr(strategy, "_indicators", lambda frame, _: panel.loc[frame.index])
+    params = strategy.default_params
+    full = strategy.generate_signals(bars, params)
+    assert full.iloc[1] == 1
+    for frame in (bars.drop(bars.index[2]), bars.iloc[:2]):
+        pd.testing.assert_series_equal(strategy.generate_signals(frame, params).iloc[:2], full.iloc[:2])
+
+
 def test_single_slot_stop_starts_at_actual_fill_and_exits_next_open(monkeypatch):
     strategy = CompressionBreakoutVwapPullback15m()
     bars = _bars(["2022-01-03"], periods=5)
