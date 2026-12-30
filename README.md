@@ -21,10 +21,12 @@ and roll fills/costs are not modeled. Proxy volume is NQ volume, not MNQ volume.
 Date-keyed CSVs are cached locally by default; use `--no-cache` to refresh without
 reading or writing the cache.
 
-For intraday backtests, use `--timeframe 15m`, `60m`, or `4h` and choose
+For intraday backtests, use `--timeframe 5m`, `15m`, `60m`, or `4h` and choose
 `--provider local` or `--provider databento`. See the
 [intraday data guide](mnq_factory/DATA_SOURCES.md) for setup, file formats and
 limitations on using raw continuous-contract scores for acceptance.
+See the [Session-Scoped 4-Engine Arbiter's V1.2 evaluation](session-4engine-scorecard.md)
+for its fixed Databento split and reproduction commands.
 
 ## Plug in a strategy
 

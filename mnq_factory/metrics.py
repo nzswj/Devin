@@ -118,7 +118,7 @@ def parameter_plateau(
 ) -> dict:
     results = []
     for variant in variants:
-        result = backtest(bars, strategy.generate_signals(bars, variant), costs)
+        result = backtest(bars, strategy.signals_for_costs(bars, variant, costs), costs)
         changes = sum(params[key] != variant[key] for key in strategy.primary_params)
         results.append({"parameters": variant, "pf": profit_factor(result.trades["net_pnl"]), "changed": changes})
     count = len(results)
@@ -160,7 +160,11 @@ def out_of_sample(
             "pf": profit_factor(simulation.trades["net_pnl"]),
             "annual_return": float(daily_returns(simulation, capital).sum() / elapsed_years(days)),
         }
-    before, after = result["in_sample"], result["out_of_sample"]
+    return compare_periods(result["in_sample"], result["out_of_sample"])
+
+
+def compare_periods(before: dict, after: dict) -> dict:
+    result = {"in_sample": before, "out_of_sample": after, "pf_retention": None, "return_retention": None}
     if before["pf"] > 0:
         if not math.isinf(before["pf"]):
             result["pf_retention"] = after["pf"] / before["pf"]
@@ -183,9 +187,23 @@ def calculate_metrics(
     if trials is not None and (type(trials) is not int or trials < 1):
         raise ValueError("registered trials must be a positive integer")
     params = dict(strategy.default_params)
-    signals = strategy.generate_signals(bars, params)
+    signals = strategy.signals_for_costs(bars, params, costs)
     baseline = backtest(bars, signals, costs)
-    stress = backtest(bars, signals, costs.doubled())
+    doubled = costs.doubled()
+    stress = backtest(bars, strategy.signals_for_costs(bars, params, doubled), doubled)
+    variants = parameter_variants(params, strategy.primary_params)
+    return summarize_results(
+        bars, params, costs, baseline, stress, trials,
+        parameter_plateau(bars, strategy, costs, params, variants),
+        out_of_sample(bars, signals, yearly_capital(bars), costs, in_sample_fraction),
+    )
+
+
+def summarize_results(
+    bars: pd.DataFrame, params: dict, costs: Costs, baseline: BacktestResult,
+    stress: BacktestResult, trials: int | None, plateau: dict, oos: dict,
+) -> dict:
+    """Build V1.2 metrics from already-run baselines and an IS-only plateau if supplied."""
     capital = yearly_capital(bars)
     returns = daily_returns(baseline, capital)
     annual = returns.groupby(returns.index.year).sum()
@@ -198,8 +216,7 @@ def calculate_metrics(
     for value in annual:
         losing_run = losing_run + 1 if value < 0 else 0
         max_losing_run = max(losing_run, max_losing_run)
-    variants = parameter_variants(params, strategy.primary_params)
-    total_trials = trials + len(variants) if trials is not None else None
+    total_trials = trials + plateau["neighbor_count"] if trials is not None else None
     return {
         "parameters": params,
         "annual_return": annual_return,
@@ -231,6 +248,6 @@ def calculate_metrics(
             for year, value in annual.items()
         ],
         "trimmed": trim_winners(pnl),
-        "plateau": parameter_plateau(bars, strategy, costs, params, variants),
-        "oos": out_of_sample(bars, signals, capital, costs, in_sample_fraction),
+        "plateau": plateau,
+        "oos": oos,
     }

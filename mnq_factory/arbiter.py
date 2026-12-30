@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 import math
@@ -105,12 +105,19 @@ class SingleSlotArbiter:
             raise ValueError("register at least one engine and use unique engine names")
         self._config = config
 
-    def arbitrate(self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series]) -> ArbiterResult:
+    def arbitrate(
+        self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series], *,
+        on_entry: Callable[[int, int, float], None] | None = None,
+        should_hold: Callable[[int], bool] | None = None,
+    ) -> ArbiterResult:
         """An exit or direction change must fill flat before the slot is reassigned.
 
         Only the scheduled next session label is used before its open: entries must
         be eligible on the fill session, and blackout flattening takes effect at
         its first open. Prices and signals are never read ahead of their bar.
+
+        When supplied, the position policy is notified at the actual fill and
+        decides whether to hold at each close instead of using entry requests.
         """
         validate_bars(bars)
         if engine_signals.keys() != self._names:
@@ -169,13 +176,16 @@ class SingleSlotArbiter:
                 owner = pending_owner
                 entry_price = opening
                 trades[day, owner.name] += 1
+                if on_entry is not None:
+                    on_entry(i, target, opening)
             side = target
 
             fill_day = sessions[i + 1] if i < last else day
             blackout = day in blackout_days or fill_day in blackout_days
             target, pending_owner = 0, None
             if owner is not None:
-                if requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
+                hold = should_hold(i) if should_hold is not None else requests[owner.name][i] == side
+                if hold and not (blackout and config.flatten_on_blackout):
                     target, pending_owner = side, owner
             elif not blackout:
                 for engine in self._engines:

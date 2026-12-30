@@ -288,6 +288,13 @@ def score(
     qc: QCReproduction | None = None,
 ) -> Scorecard:
     metrics = calculate_metrics(bars, strategy, costs, trials, in_sample_fraction)
+    return score_results(bars, strategy, costs, metrics, qc)
+
+
+def score_results(
+    bars: pd.DataFrame, strategy: Strategy, costs: Costs, metrics: dict,
+    qc: QCReproduction | None = None,
+) -> Scorecard:
     statuses, gates, verdict = evaluate(metrics, qc)
     sources = bars["source"].value_counts().to_dict() if "source" in bars else {}
     sessions = session_dates(bars)
