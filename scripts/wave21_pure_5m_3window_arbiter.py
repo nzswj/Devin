@@ -190,11 +190,11 @@ def run(root, report, ledger):
     lock = ledger.path.with_name(ledger.path.name + f".{WAVE}-oos-lock.json")
     if lock.exists():
         raise ValueError("Wave 21 OOS is already locked")
-    configs = grid()
-    _register(ledger, configs)
     minutes, rolls = wave13.wave12.load(root)
     wave13._check_dates(minutes, IS)
     capital = yearly_capital(minutes)
+    configs = grid()
+    _register(ledger, configs)
     rows, locked = [], None
     for trial, config in enumerate(configs, 1):
         signals = config.prepare(minutes)

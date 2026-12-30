@@ -161,15 +161,18 @@ def test_is_failure_seals_oos_and_registers_all_trials_before_first_replay(tmp_p
     report = tmp_path / wave.REPORT.name
     raw = pd.concat([minutes(day.isoformat(), end="08:10") for day in wave.IS])
 
-    def load_is(root):
+    replay_without_check = SessionRunnerArbiter1m.replay
+
+    def checked_replay(self, *args, **kwargs):
         assert ledger.total_trials == wave.LOCKED_M
         assert ledger.wave_trials(wave.WAVE) == 8
-        return raw, ()
+        return replay_without_check(self, *args, **kwargs)
 
     def forbidden(*args, **kwargs):
         pytest.fail("IS failure must not open the holdout or run the plateau")
 
-    monkeypatch.setattr(wave.wave13.wave12, "load", load_is)
+    monkeypatch.setattr(wave.wave13.wave12, "load", lambda root: (raw, ()))
+    monkeypatch.setattr(SessionRunnerArbiter1m, "replay", checked_replay)
     monkeypatch.setattr(wave.wave13, "_holdout_data", forbidden)
     monkeypatch.setattr(wave.wave13, "_plateau", forbidden)
     wave.run(tmp_path, report, ledger)
@@ -181,6 +184,24 @@ def test_is_failure_seals_oos_and_registers_all_trials_before_first_replay(tmp_p
     assert not list(tmp_path.glob("*-oos-lock.json"))
     with pytest.raises(ValueError, match="must not be replayed"):
         wave.run(tmp_path, report, ledger)
+
+
+@pytest.mark.parametrize("missing", ["mnq_1m_2020_2026.csv.gz", "mnq_roll_dates.csv"])
+def test_missing_is_input_leaves_trial_ledger_unchanged(tmp_path, missing):
+    ledger = TrialLedger(tmp_path / "ledger.json")
+    report = tmp_path / wave.REPORT.name
+    if missing == "mnq_roll_dates.csv":
+        raw = pd.concat([minutes(day.isoformat(), "09:30", "09:30") for day in wave.IS])
+        raw[OHLC + ["volume"]].to_csv(tmp_path / "mnq_1m_2020_2026.csv.gz", index_label="ts")
+        ledger.seed_if_empty(wave.history())
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    with pytest.raises(FileNotFoundError) as error:
+        wave.run(tmp_path, report, ledger)
+
+    assert error.value.filename == str(tmp_path / missing)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert ledger.wave_trials(wave.WAVE) == 0
 
 
 def test_passing_is_locks_holdout_before_loading_and_refuses_repeat(tmp_path, monkeypatch):
