@@ -5,7 +5,7 @@ import math
 import pandas as pd
 
 from .backtest import Costs
-from .data import session_dates
+from .data import contract_switches, session_dates
 from .metrics import calculate_metrics
 from .strategy import Strategy
 
@@ -178,7 +178,8 @@ class Scorecard:
                 "sessions": self.sessions,
                 "filtered_out_of_session": self.filtered_out_of_session,
                 "instrument_switches": self.instrument_switches,
-                "roll_gaps_in_pnl": None if self.instrument_switches is None else bool(self.instrument_switches),
+                "roll_jumps": self.instrument_switches,
+                "roll_gaps_in_pnl": None if self.instrument_switches is None else False,
             }
         return _json_value({
             "strategy": self.strategy,
@@ -200,6 +201,8 @@ class Scorecard:
         plateau, oos, trimmed = m["plateau"], m["oos"], m["trimmed"]
         n = _number
         trial_count = m["total_trials"] if m["total_trials"] is not None else "unregistered"
+        added_trials = (m["total_trials"] - m["registered_trials"] if m["registered_trials"] is not None
+                        else plateau["neighbor_count"])
         sample = (f"{self.bars:,} daily bars" if self.timeframe == "1d" else
                   f"{self.bars:,} {self.timeframe} bars across {self.sessions:,} sessions")
         result = [
@@ -218,7 +221,7 @@ class Scorecard:
         if self.instrument_switches:
             result[3:3] = [
                 f"Data warning: {self.instrument_switches:,} instrument switches in unadjusted data. "
-                "Roll gaps are included in P&L; do not use this score for acceptance without roll validation.", "",
+                "Roll gaps are excluded from execution P&L but remain in raw prices used by indicators.", "",
             ]
         values = {
             "annual_return": f"{m['annual_return']:.2%} (monthly {m['monthly_return']:.2%})",
@@ -260,7 +263,7 @@ class Scorecard:
             ("Parameter plateau", f"Isolated: {'yes' if plateau['isolated'] else 'no'}; "
              f"neighbor pass rate {n(plateau['fraction_pf_130'], '.2%')}."),
             ("Register all trials", f"Input including baseline: {m['registered_trials'] or 'unregistered'}; "
-             f"additional grid trials: {plateau['neighbor_count']}; DSR N: {trial_count}."),
+             f"additional grid trials: {added_trials}; DSR N: {trial_count}."),
         ]
         for (key, status), (label, detail) in zip(self.gates.items(), details):
             result.append(f"| {key.split('_')[0]}. {label} | {status} | {detail} |")
@@ -291,10 +294,12 @@ def score(
     statuses, gates, verdict = evaluate(metrics, qc)
     sources = bars["source"].value_counts().to_dict() if "source" in bars else {}
     sessions = session_dates(bars)
+    switches = contract_switches(bars)
+    roll_jumps = int(switches.sum()) if switches is not None else None
     return Scorecard(
         strategy.name, sessions[0].date(), sessions[-1].date(), len(bars), sources,
         costs, metrics, statuses, gates, verdict, qc,
         bars.attrs.get("timeframe", "intraday") if "session" in bars else "1d",
         sessions.nunique(), bars.attrs.get("filtered_out_of_session", 0),
-        bars.attrs.get("instrument_switches"),
+        roll_jumps,
     )

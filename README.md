@@ -21,7 +21,7 @@ and roll fills/costs are not modeled. Proxy volume is NQ volume, not MNQ volume.
 Date-keyed CSVs are cached locally by default; use `--no-cache` to refresh without
 reading or writing the cache.
 
-For intraday backtests, use `--timeframe 15m`, `60m`, or `4h` and choose
+For intraday backtests, use `--timeframe 1m`, `5m`, `15m`, `60m`, or `4h` and choose
 `--provider local` or `--provider databento`. See the
 [intraday data guide](mnq_factory/DATA_SOURCES.md) for setup, file formats and
 limitations on using raw continuous-contract scores for acceptance.
@@ -72,8 +72,13 @@ exchange calendar or a continuous-price adjustment.
 Engines can use `mnq_factory.stops.StagedStopManager` after a fill to track
 R-based stop locks and an optional ATR runner. Call `on_bar` with the fill
 bar and each subsequent completed bar. A tighter stop is first checked on the
-next bar. A touch reports a stop trigger, not a fill price; in the factory,
-emit a flat target for the next open.
+next bar. A touch reports a trigger, not a fill price. To model resting orders
+instead of emitting a flat target for the next open, pass aligned `stop_price`
+and/or `target_price` series to `backtest`. Each price must be known at the
+open of its indexed bar; use NaN for no order. Stops fill at the trigger or a
+worse opening price, plus adverse slippage, and win over profit targets when both
+are touched. Profit targets use the specified price without gap improvement;
+their costs use the same commission and slippage debit as ordinary exits.
 
 ## Conventions and limits
 
