@@ -217,8 +217,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--rolls", required=True, type=Path)
     parser.add_argument("--ledger", required=True, type=Path)
     args = parser.parse_args(argv)
-    with args.ledger.open("r+", encoding="utf-8") as ledger:
-        costs, planned = _remaining_trials(ledger)
+    with args.ledger.open("r+", encoding="utf-8", newline="") as ledger:
+        lines = ledger.readlines()
+        costs, planned = _remaining_trials(lines)
         if not planned:
             print("Trials 29–30 are already recorded; no trials run.")
             return
@@ -231,12 +232,14 @@ def main(argv: list[str] | None = None) -> None:
             "shortened_sessions": int((terminal.hour * 60 + terminal.minute < RTH_FLAT - 5).sum()),
             "planned_trials": len(planned),
         }), flush=True)
+        separator = "" if not lines or lines[-1].endswith("\n") else "\n"
         for number, label, params in planned:
             row = measure_trial(bars, strategy, params, costs, trials=TRIAL_CAP)
             line = json.dumps({
                 "trial": number, "configuration": label, "costs": vars(costs), **_json(row),
             }, allow_nan=False)
-            ledger.write(line + "\n")
+            ledger.write(separator + line + "\n")
+            separator = ""
             ledger.flush()
             print(line, flush=True)
 

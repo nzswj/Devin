@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mnq_factory import dual_regime_research as research
 from mnq_factory.arbiter import RollBlackoutCalendar
 from mnq_factory.backtest import Costs, backtest
 from mnq_factory.dual_regime_research import (
@@ -213,6 +214,22 @@ def test_trial_ledger_resumes_without_replaying_trials():
     wrong_cost["costs"] = vars(Costs())
     with pytest.raises(ValueError, match="predeclared final trial"):
         _remaining_trials(initial + [json.dumps(wrong_cost)])
+
+
+@pytest.mark.parametrize("ending", ["", "\n"])
+def test_trial_runner_appends_valid_jsonl(tmp_path, monkeypatch, ending):
+    initial = [{"trial": number} for number in range(1, 29)]
+    initial[24].update(parameters={**DualRegimeRTH.default_params, "max_risk_pct_b": 0.03}, costs=vars(Costs()))
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text("\n".join(map(json.dumps, initial)) + ending)
+    monkeypatch.setattr(research, "load_is_bars", lambda _: make_bars(ENGINES[0]))
+    monkeypatch.setattr(research, "load_is_blackouts", lambda _: RollBlackoutCalendar())
+    monkeypatch.setattr(research, "measure_trial", lambda bars, strategy, params, costs, trials: {"parameters": params})
+    research.main(["--bars", "unused", "--rolls", "unused", "--ledger", str(ledger)])
+    lines = ledger.read_text().splitlines()
+    assert list(map(json.loads, lines[:28])) == initial
+    assert [json.loads(line)["trial"] for line in lines[28:]] == [29, 30]
+    assert _remaining_trials(lines) == (Costs(), [])
 
 
 @pytest.mark.parametrize("engine", ENGINES)
