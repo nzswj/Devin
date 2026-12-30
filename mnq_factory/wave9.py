@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import gzip
 from io import StringIO
+import math
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,7 @@ from pandas.tseries.holiday import (
     USMemorialDay, USPresidentsDay, USThanksgivingDay, nearest_workday, sunday_to_monday,
 )
 
-from .backtest import BacktestResult, Costs, backtest
+from .backtest import TICK_SIZE, BacktestResult, Costs, backtest
 from .data import contract_switches, validate_bars
 from .intraday import EXCHANGE_TZ, fetch_intraday
 from .stops import StagedStopManager
@@ -245,7 +246,8 @@ def _execute(tape: _Tape, plans: list[TradePlan], costs: Costs) -> BacktestResul
         if plan.risk_points is not None:
             manager = StagedStopManager()
             opening = tape.open[plan.entry]
-            manager.open_position(plan.side, opening, opening - plan.side * plan.risk_points)
+            risk_ticks = max(1, math.floor(plan.risk_points / TICK_SIZE))
+            manager.open_position(plan.side, opening, opening - plan.side * risk_ticks * TICK_SIZE)
             for i in range(plan.entry, exit_row):
                 update = manager.on_bar(tape.high[i], tape.low[i], tape.close[i])
                 stops[i], limits[i] = update.stop_price_checked, plan.target

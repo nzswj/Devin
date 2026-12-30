@@ -79,6 +79,15 @@ def test_staged_stop_is_next_bar_and_gap_fill_uses_audited_slippage():
     assert trade.net_pnl == pytest.approx(result.daily_pnl.sum())
 
 
+@pytest.mark.parametrize(("side", "risk", "expected"), [(1, 2.1, 97.75), (-1, 2.1, 102.25), (1, .1, 99.5)])
+def test_atr_stop_touch_fills_on_tick(side, risk, expected):
+    bars = _bars()
+    _ohlc(bars, "2023-03-07", "09:30", [100, 103, 97, 100])
+    result = _execute(_Tape(bars), [TradePlan(1, 4, side, risk)], Costs())
+    assert result.trades.exit_price.tolist() == [expected]
+    assert result.trades.net_pnl.sum() == pytest.approx(result.daily_pnl.sum())
+
+
 def test_roll_uses_old_close_with_no_splice_pnl_and_stop_beats_gap_target():
     bars = _bars()
     _ohlc(bars, "2023-03-07", "09:30", [100, 105, 97, 101])
