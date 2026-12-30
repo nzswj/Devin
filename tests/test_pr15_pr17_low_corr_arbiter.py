@@ -91,6 +91,28 @@ def test_no_fixed_target_and_owner_conditional_exit_uses_decision_close():
     assert limit.exit_price == 110
 
 
+@pytest.mark.parametrize("exit_field", ["exit_rows", "loser_rows"])
+def test_owner_exit_survives_missing_bucket_but_entry_does_not(exit_field):
+    day = "2020-01-02"
+    raw = minutes(day, end="10:45")
+    raw = raw.drop(pd.date_range(stamp(day, "10:00"), stamp(day, "10:17"), freq="min"))
+    raw.loc[stamp(day, "10:18"), ["open", "high", "low", "close"]] = [105, 105.25, 104.75, 105]
+    signals = aggregate_minutes(raw, "15m")
+    config = Pr15Pr17LowCorrArbiter1m()
+    decision = stamp(day, "09:45")
+    orders = {
+        BREAKOUT: order(signals, [(stamp(day, "09:30"), 1)], **{exit_field: [decision]}),
+        PULLBACK: order(signals),
+        MOMENTUM: order(signals, [(decision, -1)]),
+    }
+    result = config.replay(raw, signals, orders, None, ())
+    assert result.trade_engines == (BREAKOUT,)
+    assert result.trades.loc[0, "exit_date"] == stamp(day, "10:18")
+    assert result.trades.loc[0, "exit_price"] == 105
+    orders[BREAKOUT] = order(signals)
+    assert config.replay(raw, signals, orders, None, ()).trades.empty
+
+
 @pytest.mark.parametrize("fast_owner", [BREAKOUT, MOMENTUM])
 def test_owner_specific_stops_tighten_for_next_minute_only(fast_owner):
     day = "2020-01-02"

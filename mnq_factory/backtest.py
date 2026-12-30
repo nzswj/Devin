@@ -65,7 +65,8 @@ class _MagnifiedEntries:
     state: "_ArbiterState"
     sessions: pd.DatetimeIndex
     requests: Mapping[str, _EngineReplayOrders]
-    decision_rows: np.ndarray
+    entry_rows: np.ndarray
+    exit_rows: np.ndarray
     decision_close: np.ndarray
     flatten: np.ndarray
     entry_allowed: np.ndarray
@@ -140,7 +141,8 @@ def backtest_magnified(
     In arbiter mode use fresh entry requests instead of persistent targets.
     Each request is eligible once, at the next consecutive bucket's open.
     Brackets are set from the actual fill. Entry and flatten deadlines are
-    independent ET times; owner exit requests execute at the next bucket open.
+    independent ET times. Owner exits can use the next available bucket in the
+    same session even if one or more buckets are missing.
     """
     validate_bars(bars_1m)
     validate_bars(signal_bars)
@@ -217,10 +219,15 @@ def backtest_magnified(
         available = first_minute[bucket[first_minute] > 0]
         current = bucket[available]
         previous = current - 1
-        adjacent = (signal_index.take(current) - signal_index.take(previous)) == pd.Timedelta(minutes=MINUTES[timeframe])
-        eligible = adjacent & (signal_sessions.take(current) == signal_sessions.take(previous))
-        decision_rows = np.full(len(minute_index), -1, dtype=int)
-        decision_rows[available[eligible]] = previous[eligible]
+        bucket_length = pd.Timedelta(minutes=MINUTES[timeframe])
+        adjacent = signal_index.take(current) - signal_index.take(previous) == bucket_length
+        same_session = signal_sessions.take(current) == signal_sessions.take(previous)
+        entry_eligible = adjacent & same_session
+        exit_eligible = same_session & (minute_index.take(available) - signal_index.take(previous) >= bucket_length)
+        entry_rows = np.full(len(minute_index), -1, dtype=int)
+        exit_rows = np.full(len(minute_index), -1, dtype=int)
+        entry_rows[available[entry_eligible]] = previous[entry_eligible]
+        exit_rows[available[exit_eligible]] = previous[exit_eligible]
         local = minute_index.tz_convert(EXCHANGE_TZ)
         clock = local.hour * 3600 + local.minute * 60
 
@@ -229,7 +236,7 @@ def backtest_magnified(
 
         allowed = clock < seconds(no_new_entry_after) if no_new_entry_after is not None else np.ones(len(clock), bool)
         entries = _MagnifiedEntries(
-            state, sessions, requests, decision_rows, signal_bars["close"].to_numpy(),
+            state, sessions, requests, entry_rows, exit_rows, signal_bars["close"].to_numpy(),
             clock >= seconds(flatten_at), allowed, np.r_[False, sessions[1:] != sessions[:-1]],
             {name: StagedStopManager(stop_configs.get(name, staged_stop_config)) for name in requests},
         )
@@ -286,14 +293,15 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
             side = 0
         pnl = side * (opening - previous_close) * MULTIPLIER if side else 0.0
         if entries is not None:
-            row = entries.decision_rows[i]
+            row = entries.entry_rows[i]
+            exit_row = entries.exit_rows[i]
             if entries.flatten[i]:
                 target = 0
-            elif side and row >= 0:
+            elif side and exit_row >= 0:
                 order = entries.requests[owner.name]
-                if (order.exits is not None and order.exits[row]) or (
-                    order.exit_if_unprofitable is not None and order.exit_if_unprofitable[row]
-                    and side * (entries.decision_close[row] - entry_price) <= 0
+                if (order.exits is not None and order.exits[exit_row]) or (
+                    order.exit_if_unprofitable is not None and order.exit_if_unprofitable[exit_row]
+                    and side * (entries.decision_close[exit_row] - entry_price) <= 0
                 ):
                     target = 0
             elif not side and row >= 0 and not roll[i] and entries.entry_allowed[i]:
