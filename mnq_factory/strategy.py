@@ -5,6 +5,8 @@ from typing import ClassVar
 
 import pandas as pd
 
+from .backtest import BacktestResult, Costs
+
 
 class Strategy(ABC):
     """Plugin contract: close-of-bar targets, computed without future bars."""
@@ -16,6 +18,14 @@ class Strategy(ABC):
     @abstractmethod
     def generate_signals(self, bars: pd.DataFrame, params: Mapping[str, int | float]) -> pd.Series:
         """Return an aligned series of target positions in {-1, 0, 1}."""
+
+
+class ExecutionStrategy(Strategy):
+    @abstractmethod
+    def run_backtest(
+        self, bars: pd.DataFrame, params: Mapping[str, int | float], costs: Costs,
+    ) -> BacktestResult:
+        """Execute a strategy with fills that cannot be represented as next-open targets."""
 
 
 _registry: dict[str, type[Strategy]] = {}
