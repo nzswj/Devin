@@ -225,6 +225,39 @@ def test_no_rth_orders_and_input_validation():
         EngineOrders(pd.Series(dtype=int), pd.Series(dtype=float), 0)
 
 
+def test_annual_b_cap_checks_all_engines_and_preserves_exact_limit():
+    first_day, next_year = "2020-12-31", "2021-01-04"
+    first = minutes(first_day, end="10:00")
+    first.loc[first.index[-1], ["open", "high", "low", "close"]] = 200.0
+    raw = pd.concat([first, minutes(next_year, end="10:00")])
+    signals = aggregate_minutes(raw, "15m")
+    requests = [(stamp(day, "09:30"), 1) for day in (first_day, next_year)]
+    orders = {
+        MOMENTUM: order(signals, requests, risk=0.75),
+        BREAKOUT: order(signals, requests, risk=0.5),
+        PULLBACK: order(signals, requests, risk=2),
+    }
+    config = Pr15Pr17LowCorrArbiter1m(momentum_first=True)
+    assert config.replay(raw, signals, orders, None, ()).trade_engines == (MOMENTUM, MOMENTUM)
+    capped = replace(config, max_stop_pct_of_b=0.025)
+    result = capped.replay(raw, signals, orders, None, ())
+    assert result.trade_engines == (BREAKOUT, MOMENTUM)
+    assert result.trades.entry_date.tolist() == [stamp(day, "09:45") for day in (first_day, next_year)]
+    assert orders[MOMENTUM].entries.sum() == 2
+    first_signals = aggregate_minutes(first, "15m")
+    assert capped.replay(first, first_signals, {
+        name: order(first_signals, requests[:1], risk=risk)
+        for name, risk in ((MOMENTUM, 0.75), (BREAKOUT, 0.5), (PULLBACK, 2))
+    }, None, ()).trade_engines == (BREAKOUT,)
+    assert replace(capped, max_stop_pct_of_b=0.01).replay(raw, signals, orders, None, ()).trades.empty
+
+
+@pytest.mark.parametrize("cap", [0, -0.025, float("inf"), float("nan")])
+def test_annual_b_cap_rejects_invalid_limits(cap):
+    with pytest.raises(ValueError, match="max_stop_pct_of_b"):
+        Pr15Pr17LowCorrArbiter1m(max_stop_pct_of_b=cap)
+
+
 def test_runner_grid_reserves_plateau_and_ledger_never_resets(tmp_path):
     ledger = TrialLedger(tmp_path / "ledger.json")
     ledger.seed_if_empty(runner.PRIOR)
