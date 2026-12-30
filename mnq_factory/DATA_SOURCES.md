@@ -38,7 +38,7 @@ to remove roll gaps, prepare a vetted series outside the scorer and feed it
 through the local provider; do not substitute an adjusted price level for the
 actual first-session close when determining yearly B.
 
-## Local CSV or Parquet
+## Local CSV, compressed CSV or Parquet
 
 Install `python -m pip install '.[intraday]'` (Parquet uses PyArrow).
 Export one continuous NQ/MNQ series in index points from your licensed source,
@@ -59,6 +59,13 @@ datetime,open,high,low,close,volume
 ```sh
 python -m mnq_factory.cli --provider local --data-file /path/to/history.csv --timeframe 15m --trials 1
 ```
+
+`compression_breakout_vwap_pullback_15m` requires native 15m bars with a
+dated contract `symbol` and `--roll-dates /path/to/roll_dates.csv` (ISO dates
+in the `ts` column). Supply a predeclared roll schedule; weekend dates map
+to Monday, and both the roll session and preceding weekday are blacked out.
+Indicators restart at each symbol switch. The ordinary CLI runs its grid on
+the supplied sample, so do not point it at an untouched holdout.
 
 The input interval defaults to one minute. Pass `--data-timeframe 15m`,
 `60m` or `4h` for pre-aggregated data. The declared input interval must

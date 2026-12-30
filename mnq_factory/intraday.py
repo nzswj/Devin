@@ -40,7 +40,7 @@ class LocalFileProvider:
     timezone: str = EXCHANGE_TZ
 
     def load(self, start: date, end: date) -> pd.DataFrame:
-        if self.path.suffix.lower() == ".csv":
+        if self.path.name.lower().endswith((".csv", ".csv.gz")):
             data = pd.read_csv(self.path)
         elif self.path.suffix.lower() in {".parquet", ".pq"}:
             data = _read_parquet(self.path)
@@ -49,6 +49,19 @@ class LocalFileProvider:
         if not any(str(c).strip().lower() == "source" for c in data):
             data["source"] = "local OHLCV"
         return data
+
+
+def read_roll_dates(path: Path) -> tuple[date, ...]:
+    rows = pd.read_csv(path, dtype=str)
+    if "ts" not in rows or rows["ts"].isna().any():
+        raise ValueError("roll dates require a ts column with ISO calendar dates")
+    try:
+        dates = tuple(date.fromisoformat(value) for value in rows["ts"])
+    except ValueError as exc:
+        raise ValueError("roll dates require ISO calendar dates") from exc
+    if dates != tuple(sorted(set(dates))):
+        raise ValueError("roll dates must be unique and sorted")
+    return dates
 
 
 def _cme_time(day: date, hours: int) -> pd.Timestamp:
@@ -191,7 +204,7 @@ def _normalize(raw: pd.DataFrame, timezone: str) -> pd.DataFrame:
     values = bars[OHLCV].apply(pd.to_numeric).astype(float)
     if not np.isfinite(values["volume"]).all() or (values["volume"] < 0).any():
         raise ValueError("volume must be finite and nonnegative")
-    for column in ("source", "instrument_id"):
+    for column in ("source", "instrument_id", "symbol"):
         if column in bars:
             values[column] = bars[column].to_numpy()
     return values.set_axis(idx.rename("timestamp")).sort_index()
@@ -231,6 +244,8 @@ def fetch_intraday(
     }
     if "source" in raw:
         aggregation["source"] = "first"
+    if "symbol" in raw and provider.timeframe == timeframe:
+        aggregation["symbol"] = "first"
     output = raw.groupby("bucket").agg(aggregation).rename_axis("timestamp")
     output.attrs.update(timeframe=timeframe, filtered_out_of_session=int((in_range & ~trading).sum()))
     if "instrument_id" in raw:
