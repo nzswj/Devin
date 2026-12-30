@@ -41,7 +41,8 @@ class Wave7Rth:
         capital = yearly_capital(bars)
         first_sessions = bars.groupby(bars.session.dt.year).session.first()
         switches = contract_switches(bars)
-        blocked = set(pd.to_datetime(list(roll_sessions))) | set(bars.session[switches])
+        blocked = set(pd.to_datetime(list(roll_sessions)))
+        first_switch = pd.Series(np.flatnonzero(switches), index=bars.session[switches]).groupby(level=0).first()
         side = np.zeros(len(bars), dtype=int)
         stop = np.full(len(bars), np.nan)
         limit = np.full(len(bars), np.nan)
@@ -50,9 +51,11 @@ class Wave7Rth:
             if session in blocked or session == first_sessions[session.year] or _is_early_close(session.date()):
                 continue
             rows = bars.index.get_indexer(session_bars.index)
+            roll = first_switch.get(session, len(bars))
+            rows = rows[rows < roll]
             if not np.array_equal(minute[rows[:6]], np.arange(570, 600, 5)):
                 continue
-            direction = self._entry_direction(session_bars)
+            direction = self._entry_direction(bars.iloc[rows])
             signal_minutes = minute[rows[:-1]]
             candidates = np.flatnonzero((direction[:-1] != 0) & (signal_minutes >= 595) & (signal_minutes < 810))
             if not candidates.size:
@@ -60,8 +63,8 @@ class Wave7Rth:
             signal = candidates[0]
             direction = int(direction[signal])
             entry = rows[signal + 1]
-            flat = rows[-1]
-            if minute[flat] != 950:
+            flat = rows[-1] if minute[rows[-1]] == 950 else roll
+            if flat == len(bars) or minute[flat] > 950:
                 raise ValueError(f"missing 15:50 ET flat bar on {session.date()}")
             range_points = high[rows[:6]].max() - low[rows[:6]].min()
             cap_points = (self.stop_b_pct * capital[session.year] - 2 * costs.per_side) / MULTIPLIER

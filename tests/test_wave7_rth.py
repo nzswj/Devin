@@ -55,6 +55,25 @@ def test_roll_blackout_and_missing_flat_bar(rth):
         strategy.orders(rth.drop(columns="symbol"), ())
 
 
+def test_future_unscheduled_roll_does_not_erase_completed_trade(rth):
+    strategy = Wave7Rth("momentum", .0125, .8, 3)
+    rth.loc[rth.index[83], "low"] = 9950
+    expected = strategy.run(rth, ())
+    rth.loc[rth.index[100]:, "symbol"] = "MNQM4"
+    actual = strategy.run(rth, ())
+    assert len(expected.trades) == 1
+    pd.testing.assert_frame_equal(actual.trades, expected.trades)
+    pd.testing.assert_series_equal(actual.daily_pnl, expected.daily_pnl)
+
+
+def test_unscheduled_roll_exits_old_contract_and_does_not_reenter(rth):
+    strategy = Wave7Rth("momentum", .0125, .8, 3)
+    rth.loc[rth.index[100]:, "symbol"] = "MNQM4"
+    trade, = strategy.run(rth, ()).trades.itertuples()
+    assert trade.exit_date == rth.index[99]
+    assert trade.exit_price == rth.close.iloc[99]
+
+
 def test_compression_pullback_uses_session_vwap_and_can_trade(rth):
     strategy = Wave7Rth("compression", .0125, .50, 2)
     bars = rth.copy()

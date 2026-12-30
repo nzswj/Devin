@@ -51,8 +51,10 @@ segments without re-running OOS.
 Both structures trade at most once per day, after the 10:00 ET opening range,
 with next-open entries and flatten at the 15:50 ET open. They skip the first
 session of each year (its closing benchmark was not yet known), scheduled early
-closes, and explicit or detected roll sessions. No indicator carries across
-sessions or contracts. Momentum uses an opening-range band and session VWAP;
+closes, and preannounced roll sessions. An unscheduled switch closes exposure
+at the outgoing contract's last close and blocks entries from the switch onward;
+it does not invalidate earlier trades. No indicator carries across sessions
+or contracts. Momentum uses an opening-range band and session VWAP;
 compression uses a 6-bar channel compressed versus the prior 18 bars, or a
 one-bar VWAP reclaim. Stops are the lower of half the opening-range width
 and the cap after round-trip costs, rounded down to a tick from the entry
