@@ -41,7 +41,8 @@ def prior_day_regimes(bars_5m: pd.DataFrame, trend_lookback_sessions: int = 20) 
     returns = change / raw_close.shift()
     vol = returns.rolling(20).std() * math.sqrt(252)
     trend = close.diff(trend_lookback_sessions) / raw_close.shift(trend_lookback_sessions)
-    return pd.DataFrame({"er20": er, "ann_vol20": vol, "trend_return": trend}).reindex(days.unique()).ffill().shift()
+    regimes = pd.DataFrame({"er20": er, "ann_vol20": vol, "trend_return": trend}).reindex(days.unique())
+    return regimes.ffill().shift().assign(ann_vol20_observation=regimes["ann_vol20"].shift())
 
 
 def expanding_vol_pause(prior_vol: pd.Series, percentile: float, min_obs: int) -> pd.Series:
@@ -118,7 +119,7 @@ class ThreeEngineArbiter1m:
                costs: Costs = Costs()) -> BacktestResult:
         orders = dict(signals.orders)
         if self.vol_pause_expanding_pct is not None or self.short_require_downtrend:
-            pause = (expanding_vol_pause(signals.regimes["ann_vol20"], self.vol_pause_expanding_pct,
+            pause = (expanding_vol_pause(signals.regimes["ann_vol20_observation"], self.vol_pause_expanding_pct,
                                          self.vol_pause_min_obs)
                      if self.vol_pause_expanding_pct is not None else None)
             non_downtrend = signals.regimes["trend_return"].ge(0) if self.short_require_downtrend else None

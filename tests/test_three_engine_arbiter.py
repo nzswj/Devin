@@ -42,7 +42,8 @@ def _signals(raw, requests, *, vol=None, er=None):
             indexer = timestamp(day, clock)
             entries.at[indexer], risk.at[indexer] = 1, stop
         orders[name] = EngineOrders(entries, risk, None)
-    regimes = pd.DataFrame({"ann_vol20": vol, "er20": er}, index=pd.DatetimeIndex(raw["session"].unique()),
+    regimes = pd.DataFrame({"ann_vol20": vol, "ann_vol20_observation": vol, "er20": er},
+                           index=pd.DatetimeIndex(raw["session"].unique()),
                            dtype=float)
     return ThreeEngineSignals(fifteen, five, orders, pd.Series(50., index=fifteen.index),
                               pd.Series(50., index=five.index), regimes)
@@ -143,6 +144,24 @@ def test_expanding_percentile_excludes_current_and_future_and_counts_only_valid_
     pd.testing.assert_series_equal(result.iloc[:4], expanding_vol_pause(changed, .90, 2).iloc[:4])
     assert not expanding_vol_pause(pd.Series([.3, .3]), .9, 1).any()
     assert expanding_vol_pause(pd.Series([], dtype=float), .9, 2).empty
+
+
+def test_no_rth_session_does_not_add_a_carried_vol_observation():
+    days = pd.bdate_range("2020-02-24", periods=25)
+    prices = 1000 + np.cumsum(np.where(np.arange(len(days)) % 2, 4, -2))
+    frames = [
+        minutes(str(day.date()), start="08:30" if i == 21 else "15:55",
+                end="08:35" if i == 21 else "16:00", price=float(price))
+        for i, (day, price) in enumerate(zip(days, prices))
+    ]
+    regimes = prior_day_regimes(aggregate_minutes(pd.concat(frames), "5m"))
+    assert regimes.ann_vol20.iloc[22] == regimes.ann_vol20.iloc[21]
+    observations = regimes.ann_vol20_observation
+    assert observations.iloc[:21].isna().all()
+    assert observations.iloc[21] == regimes.ann_vol20.iloc[21]
+    assert pd.isna(observations.iloc[22])
+    assert observations.iloc[23] == regimes.ann_vol20.iloc[23]
+    assert not expanding_vol_pause(observations.iloc[:24], 0., 2).any()
 
 
 @pytest.mark.parametrize("engine", [BREAKOUT, PULLBACK, MOMENTUM, OPENING])

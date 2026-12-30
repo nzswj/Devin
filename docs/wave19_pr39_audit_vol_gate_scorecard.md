@@ -6,7 +6,7 @@ Sealed IS sessions: 2020-01-02–2023-12-29; release holdout sessions: 2024-01-0
 
 The 1m Bar Magnifier fills one MNQ on raw prices; PR #15/17 signal on 15m and PR #36 on 5m. Costs: $0.62 and one tick per side. Yearly B and daily-equity Sharpe follow PR #39.
 
-The vol pause compares prior-closed RTH 20-day annualized realized vol to the expanding p90 of strictly earlier valid values. Until 60 prior observations exist, or if vol is missing or equals the threshold, entries remain eligible. The short gate uses the prior-closed 20-session adjusted RTH change divided by the raw starting close, so a future roll's additive adjustment cannot change the return. It blocks shorts on positive or zero return, allows them on negative or missing return, and leaves longs eligible. Both rules only mask new entries, not incumbent exits. The stop cap skips entries with initial stop distance strictly above 1.5% B; it does not move a stop.
+The vol pause compares prior-closed RTH 20-day annualized realized vol to the expanding p90 of strictly earlier valid observations, without carrying forward a missing RTH close. Until 60 prior observations exist, or if vol is missing or equals the threshold, entries remain eligible. The short gate uses the prior-closed 20-session adjusted RTH change divided by the raw starting close, so a future roll's additive adjustment cannot change the return. It blocks shorts on positive or zero return, allows them on negative or missing return, and leaves longs eligible. Both rules only mask new entries, not incumbent exits. The stop cap skips entries with initial stop distance strictly above 1.5% B; it does not move a stop.
 
 The 12 sealed screening bars are exactly Wave 13’s (including ≥200 trades). The full V1.2 ≥250-trade/≥5-year sample bar, plateau and OOS retention are separate certification checks, not claims about the four-year IS slice.
 
@@ -241,11 +241,13 @@ Largest OOS episodes (plus the unrecovered episode, if separate; 20 total):
 
 | Feature | N | p10 | p25 | p50 | p75 | p90 | p95 | p99 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Prior 20-day annualized vol | 1013 | 11.82663% | 16.42361% | 21.53111% | 29.51582% | 35.69257% | 41.77714% | 91.30327% |
+| Prior 20-day annualized vol | 1011 | 11.82058% | 16.42291% | 21.53111% | 29.52026% | 35.69958% | 41.78987% | 91.32732% |
 | Prior 20-session signed RTH return | 1013 | -7.74156% | -3.22853% | 2.43811% | 5.94907% | 8.87581% | 10.88951% | 15.32725% |
 | Initial stop %B (executed entries) | 669 | 0.82318% | 0.99272% | 1.24838% | 1.68585% | 2.33812% | 2.64218% | 3.47492% |
 
-Expanding p90 marked 52/953 eligible sessions and 28/669 executed entries. 116/204 shorts with known trend entered in positive trend. 219/669 executed initial stops exceeded 1.5% B; this is a diagnostic, not the number of trades removed by a replay.
+Expanding p90 marked 51/951 eligible sessions and 28/669 executed entries. 116/204 shorts with known trend entered in positive trend. 219/669 executed initial stops exceeded 1.5% B; this is a diagnostic, not the number of trades removed by a replay.
+
+Excluding the two carried observations changed the pause flag on 2022-06-03, when no engine submitted an entry request. Trials 01 and 04 retain their recorded IS results. Trial 02 does not use the vol pause; its single OOS certification was not replayed.
 
 ## Reproduction
 

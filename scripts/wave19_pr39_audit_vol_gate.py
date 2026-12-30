@@ -55,7 +55,8 @@ def is_report(rows):
         "Costs: $0.62 and one tick per side. Yearly B and daily-equity Sharpe follow PR #39.",
         "",
         "The vol pause compares prior-closed RTH 20-day annualized realized vol to the expanding p90 "
-        "of strictly earlier valid values. Until 60 prior observations exist, or if vol is missing or "
+        "of strictly earlier valid observations, without carrying forward a missing RTH close. "
+        "Until 60 prior observations exist, or if vol is missing or "
         "equals the threshold, entries remain eligible. The short gate uses the prior-closed "
         "20-session adjusted RTH change divided by the raw starting close, so a future roll's "
         "additive adjustment cannot change the return. It blocks shorts on positive or zero return, "
@@ -228,8 +229,9 @@ def _attribution(label, result, capital, continuous_equity):
 def _is_diagnostics(sealed, signals, capital):
     trades = _trade_frame(sealed)
     regimes = signals.regimes
-    pause = expanding_vol_pause(regimes.ann_vol20, .90, 60)
-    eligible = regimes.ann_vol20.expanding(min_periods=60).quantile(.90).shift()
+    vol = regimes.ann_vol20_observation
+    pause = expanding_vol_pause(vol, .90, 60)
+    eligible = vol.expanding(min_periods=60).quantile(.90).shift().where(vol.notna())
     trend = trades.session.map(regimes.trend_return)
     valid_shorts = trades.side.eq(-1) & trend.notna()
     risk = pd.Series(np.nan, index=trades.index)
@@ -243,7 +245,7 @@ def _is_diagnostics(sealed, signals, capital):
         raise ValueError("each executed trade must have an initial risk")
     stop_pct = (risk * MULTIPLIER / trades.session.dt.year.map(capital)).rename("Initial stop %B")
     stats = (
-        ("Prior 20-day annualized vol", regimes.ann_vol20),
+        ("Prior 20-day annualized vol", vol),
         ("Prior 20-session signed RTH return", regimes.trend_return),
         ("Initial stop %B (executed entries)", stop_pct),
     )
