@@ -143,4 +143,6 @@ class FastLockBreakout15m(Strategy):
                 pending_risk = params["stop_atr"] * bar_atr
             order_due = bool(target or previous_target)
             targets[i] = target
+        if order_due and previous_stamp != idx[-1]:
+            raise ValueError("missing consecutive 15m RTH bar while a position or order is active")
         return pd.Series(targets, index=rth.index).reindex(idx, fill_value=0)

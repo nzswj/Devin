@@ -121,3 +121,11 @@ def test_missing_active_bar_and_invalid_override_are_rejected():
         signals(bars)
     with pytest.raises(ValueError, match="early close override"):
         FastLockBreakout15m(early_close_last_bars={DAY.date(): time(12, 59)})
+
+
+def test_final_missing_exit_bar_cannot_fill_at_later_non_rth_open():
+    bars = bars_for().drop(stamp(DAY, "15:45"))
+    rth_prefix = bars.loc[:stamp(DAY, "15:30")]
+    assert signals(rth_prefix).iloc[-2:].tolist() == [1, 0]
+    with pytest.raises(ValueError, match="missing consecutive 15m RTH"):
+        signals(bars)
