@@ -412,10 +412,11 @@ class MinuteReplayFillModel(ImmediateFillModel):
     """Backtest-only: replay completed-bar OHLC, never trade this model live."""
 
     def __init__(self, algorithm):
+        super().__init__()
         self.algorithm = algorithm
 
     def market_fill(self, asset, order):
-        fill = self.algorithm.execution
+        fill = self.algorithm._replay_fill
         if fill is None or asset.symbol != fill.contract or order.quantity != fill.quantity:
             raise RuntimeError("unexpected market order outside the Trial 01 replay")
         event = OrderEvent(order, self.algorithm.utc_time, OrderFee.ZERO)
@@ -436,7 +437,7 @@ class ThreeEngineArbiter1mQC(QCAlgorithm):
         self.set_end_date(2026, 11, 27)
         self.set_cash(10000)
         self.core = Trial01()
-        self.execution = None
+        self._replay_fill = None
         self.subscribed = set()
         mnq = getattr(Futures.Indices, "NASDAQ_100_E_MINI_MICRO", None)
         if mnq is None:
@@ -466,13 +467,13 @@ class ThreeEngineArbiter1mQC(QCAlgorithm):
         start = self.time - timedelta(minutes=1)
         bar = Bar(start, symbol, *(float(value) for value in (raw.open, raw.high, raw.low, raw.close, raw.volume)))
         for fill in self.core.on_bar(bar):
-            self.execution = fill
+            self._replay_fill = fill
             try:
                 ticket = self.market_order(fill.contract, fill.quantity, tag=f"{fill.engine}: {fill.reason}")
                 if ticket.status != OrderStatus.FILLED:
                     raise RuntimeError(f"MNQ replay order {ticket.order_id} was not filled: {ticket.status}")
             finally:
-                self.execution = None
+                self._replay_fill = None
 
     def on_symbol_changed_events(self, events):
         if events.contains_key(self.future.symbol):

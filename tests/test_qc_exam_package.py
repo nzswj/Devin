@@ -1,9 +1,11 @@
 import csv
 from datetime import date, datetime
+import importlib.util
 from pathlib import Path
 import py_compile
 import subprocess
 import sys
+from types import ModuleType, SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -26,6 +28,38 @@ def bar(minute, opening, high, low, close):
 
 def test_package_syntax(tmp_path):
     py_compile.compile(str(ROOT / "qc_algorithm/main.py"), str(tmp_path / "main.pyc"), doraise=True)
+
+
+def test_lean_subclasses_initialize_their_bases(monkeypatch):
+    class LeanBase:
+        def __init__(self):
+            self.base_initialized = True
+
+    imports = ModuleType("AlgorithmImports")
+    imports.QCAlgorithm = imports.FeeModel = imports.ImmediateFillModel = LeanBase
+    imports.Futures = SimpleNamespace(Indices=SimpleNamespace(MICRO_NASDAQ_100_E_MINI="MNQ"))
+    imports.Resolution = SimpleNamespace(MINUTE=object())
+    imports.DataMappingMode = SimpleNamespace(OPEN_INTEREST=object())
+    imports.DataNormalizationMode = SimpleNamespace(RAW=object())
+    monkeypatch.setitem(sys.modules, "AlgorithmImports", imports)
+    spec = importlib.util.spec_from_file_location("_qc_exam_interop", ROOT / "qc_algorithm/main.py")
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+
+    algorithm = module.ThreeEngineArbiter1mQC()
+    assert algorithm.base_initialized
+    framework_execution = object()
+    algorithm.execution = framework_execution
+    algorithm.live_mode = False
+    algorithm.set_time_zone = algorithm.set_start_date = algorithm.set_end_date = algorithm.set_cash = lambda *args: None
+    algorithm.add_future = lambda *args, **kwargs: object()
+    algorithm.initialize()
+    assert algorithm.execution is framework_execution
+    assert module.MnqFeeModel().base_initialized
+    fill_model = module.MinuteReplayFillModel(algorithm)
+    assert fill_model.base_initialized
+    assert fill_model.algorithm is algorithm
 
 
 def test_arbiter_priority_shared_cap_window_and_blackout():
