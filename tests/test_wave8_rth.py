@@ -64,6 +64,19 @@ def test_breakeven_is_only_active_on_following_bar(rth):
     assert trade.exit_date == following
 
 
+@pytest.mark.parametrize("side", (1, -1))
+def test_initial_and_breakeven_stops_round_away_from_the_position(rth, side):
+    entry, following = rth.index[[-24, -23]]
+    rth.loc[entry, ["open", "high"]] = [10062.1, 10100]
+    if side == -1:
+        rth[["open", "high", "low", "close"]] = 20000 - rth[["open", "low", "high", "close"]].to_numpy()
+    params = {"trend_sma_days": 3, "stop_atr_mult": .351, "be_trigger_r": 1.0}
+    orders = Wave8UltraSelectiveRth().orders(rth, params)
+    assert (orders.stop.dropna() % .25 == 0).all()
+    assert orders.stop.loc[entry] == 10000 + side * 24.75
+    assert orders.stop.loc[following] == 10000 + side * 62.0
+
+
 def test_symmetric_short_and_long_only_policy(rth):
     strategy = Wave8UltraSelectiveRth()
     short = rth.copy()

@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from ..backtest import BacktestResult, Costs, backtest
+from ..backtest import BacktestResult, Costs, TICK_SIZE, backtest
 from ..data import contract_switches, validate_bars
 from ..intraday import EXCHANGE_TZ
 from ..stops import StagedStopConfig, StagedStopManager
@@ -102,7 +102,9 @@ class Wave8UltraSelectiveRth(Strategy):
                 raise ValueError(f"incomplete 15m execution bars on {session.date()}")
             entry = rows[or_bars]
             flat = rows[len(flat_minutes) - 1]
-            level = close[signal] - direction * p["stop_atr_mult"] * daily_atr
+            round_ticks = math.floor if direction == 1 else math.ceil
+            raw_stop = close[signal] - direction * p["stop_atr_mult"] * daily_atr
+            level = round_ticks(raw_stop / TICK_SIZE) * TICK_SIZE
             manager = None
             if be is not None and direction * (opening[entry] - level) > 0:
                 manager = StagedStopManager(StagedStopConfig(stage1_trigger_r=be, stage2_trigger_r=be,
@@ -114,6 +116,9 @@ class Wave8UltraSelectiveRth(Strategy):
                 if (low[active] <= level if direction == 1 else high[active] >= level):
                     break
                 if manager is not None:
-                    level = manager.on_bar(high[active], low[active], close[active]).next_stop
+                    update = manager.on_bar(high[active], low[active], close[active])
+                    if update.stage:
+                        level = round_ticks(update.next_stop / TICK_SIZE) * TICK_SIZE
+                        manager = None
 
         return pd.DataFrame({"side": side, "stop": stop}, index=bars.index)

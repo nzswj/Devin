@@ -24,6 +24,10 @@ days). No winner was frozen. The 2024–2026 holdout was not evaluated.
 
 ## Verified IS results
 
+These are the original screen results from `32b68b7`, before the stop-tick
+rounding correction. The corrected strategy was unit-tested but not re-run
+against the historical data.
+
 | Trial | SMA / OR bars / min move / stop ATR / shorts / max OR | Trades | Trades/yr | Ann. ret. | Max DD | R/DD | PF | PF 2× | Sharpe | Recovery d | Win years |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 1 | 20 / 2 / 0.25 / 0.35 / True / 1.0 | 163 | 40.8 | 31.87% | 29.26% | 1.089 | 1.531 | 1.495 | 1.074 | 280 | 3/4 |
@@ -49,5 +53,5 @@ configuration in the 50–80 trades/year target band; its 38.06% drawdown and
 1.229 PF at double costs both disqualified it. Trial 16 was the only one to
 meet the ticket's ≤18% drawdown target, but its recovery took 364 days.
 
-The final implementation test run, `python -m pytest -v`, reported
+The original implementation test run, `python -m pytest -v`, reported
 `217 passed in 31.90s`.
