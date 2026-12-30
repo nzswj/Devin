@@ -95,6 +95,25 @@ class ThreeEngineArbiter1m:
     def run(self, bars_1m: pd.DataFrame, roll_sessions, costs: Costs = Costs()) -> BacktestResult:
         return self.replay(bars_1m, self.prepare(bars_1m), roll_sessions, costs)
 
+    def _engine_specs(self) -> tuple[EngineSpec, ...]:
+        return (
+            EngineSpec(MOMENTUM, 0, 1, GROUP),
+            EngineSpec(BREAKOUT, 1, 1, GROUP, "pr15"),
+            EngineSpec(PULLBACK, 2, 1, GROUP, "pr15"),
+            EngineSpec(OPENING, 3, 1, entry_window=ENTRY_WINDOW),
+        )
+
+    def _five_minute_engines(self) -> tuple[str, ...]:
+        return (OPENING,)
+
+    def _engine_stop_configs(self) -> dict[str, StagedStopConfig]:
+        return {
+            MOMENTUM: StagedStopConfig(1.50, 0.0, 3.00, 1.0),
+            BREAKOUT: StagedStopConfig(1.75, 0.0, 2.75, 0.75, 2.75, 1.75),
+            PULLBACK: StagedStopConfig(1.25, 0.0, 2.25, 0.75, 1.90, 1.25),
+            OPENING: StagedStopConfig(atr_trail_mult=self.opening_trail_atr_mult, atr_trail_activate_r=2.0),
+        }
+
     def replay(self, bars_1m: pd.DataFrame, signals: ThreeEngineSignals, roll_sessions,
                costs: Costs = Costs()) -> BacktestResult:
         orders = dict(signals.orders)
@@ -121,25 +140,16 @@ class ThreeEngineArbiter1m:
                 limits[day] = SessionRiskLimits(benchmark, losses, cap)
 
         arbiter = SingleSlotArbiter(
-            (
-                EngineSpec(MOMENTUM, 0, 1, GROUP),
-                EngineSpec(BREAKOUT, 1, 1, GROUP, "pr15"),
-                EngineSpec(PULLBACK, 2, 1, GROUP, "pr15"),
-                EngineSpec(OPENING, 3, 1, entry_window=ENTRY_WINDOW),
-            ),
+            self._engine_specs(),
             ArbiterConfig(
                 group_max_daily_losses={GROUP: 1}, blackout_calendar=RollBlackoutCalendar(roll_sessions), costs=costs,
             ),
         )
         return backtest_magnified(
             bars_1m, signals.bars_15m, costs=costs, arbiter=arbiter, engine_orders=orders, atr=signals.atr_15m,
-            engine_signal_bars={OPENING: signals.bars_5m}, engine_atrs={OPENING: signals.atr_5m},
-            engine_stop_configs={
-                MOMENTUM: StagedStopConfig(1.50, 0.0, 3.00, 1.0),
-                BREAKOUT: StagedStopConfig(1.75, 0.0, 2.75, 0.75, 2.75, 1.75),
-                PULLBACK: StagedStopConfig(1.25, 0.0, 2.25, 0.75, 1.90, 1.25),
-                OPENING: StagedStopConfig(atr_trail_mult=self.opening_trail_atr_mult, atr_trail_activate_r=2.0),
-            },
+            engine_signal_bars=dict.fromkeys(self._five_minute_engines(), signals.bars_5m),
+            engine_atrs=dict.fromkeys(self._five_minute_engines(), signals.atr_5m),
+            engine_stop_configs=self._engine_stop_configs(),
             flatten_at=FLATTEN_AT, no_new_entry_after=NO_NEW_ENTRY_AFTER, session_risk_limits=limits,
             dd_throttle_pct=self.dd_throttle_pct,
         )
