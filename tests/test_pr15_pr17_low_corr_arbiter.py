@@ -224,6 +224,18 @@ def test_runner_failed_is_does_not_load_or_evaluate_holdout(tmp_path, monkeypatc
         runner.run(tmp_path, tmp_path, ledger)
 
 
+@pytest.mark.parametrize(("metric", "below"), [("stress_pf", 1.34), ("sharpe", 0.99), ("dsr", 0.79)])
+def test_is_gate_requires_promotion_thresholds_for_cost_stress_sharpe_and_dsr(metric, below):
+    metrics = dict(annual_return=0.26, max_drawdown=0.2, return_drawdown=1.3, pf=1.6,
+                   recovery_days=180, stress_pf=1.35, sharpe=1.0, dsr=0.80)
+    assert runner.is_gate(metrics) == (True, [])
+    metrics[metric] = below
+    assert runner.is_gate(metrics) == (False, [f"promotion:{metric}"])
+    metrics[metric] = None
+    passed, failures = runner.is_gate(metrics)
+    assert not passed and f"promotion:{metric}" in failures
+
+
 def test_runner_pass_locks_one_holdout_and_scores_all_gates(tmp_path, monkeypatch):
     is_minutes = minutes("2020-01-02", end="10:15")
     holdout_minutes = minutes("2024-01-02", end="10:15")
@@ -241,7 +253,7 @@ def test_runner_pass_locks_one_holdout_and_scores_all_gates(tmp_path, monkeypatc
     def passing_is(bars, *args, **kwargs):
         metrics = actual_summary(bars, *args, **kwargs)
         if bars is is_minutes:
-            metrics.update(annual_return=0.32, max_drawdown=0.18, return_drawdown=1.78, pf=1.7,
+            metrics.update(annual_return=0.32, max_drawdown=0.18, return_drawdown=1.78, pf=1.7, stress_pf=1.35,
                            recovery_days=170, sharpe=1.1, trade_count=250, years_elapsed=4,
                            trade_cost_multiple=5, dsr=0.81, without_best_year=0.3)
         return metrics

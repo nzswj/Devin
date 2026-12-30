@@ -72,6 +72,9 @@ def is_gate(metrics):
         "max_drawdown": metrics["max_drawdown"] <= 0.20,
         "return_drawdown": metrics["return_drawdown"] >= 1.3,
         "pf": metrics["pf"] >= 1.60,
+        "stress_pf": metrics.get("stress_pf") is not None and metrics["stress_pf"] >= 1.35,
+        "sharpe": metrics.get("sharpe") is not None and metrics["sharpe"] >= 1.0,
+        "dsr": metrics.get("dsr") is not None and metrics["dsr"] >= 0.80,
         "recovery_days": metrics["recovery_days"] <= 180,
     }
     reasons = [f"redline:{name}" for name in failures]
