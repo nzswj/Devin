@@ -102,6 +102,16 @@ def test_comex_gold_rolls_and_arbiter_mgc_multiplier():
     # Jun 2024 delivery -> last business day of May 2024 is Fri May 31
     assert cal.is_blackout(date(2024, 5, 31))
 
+    # Holiday boundary: May 31, 2021 was Memorial Day (Mon) -> actual FND is Fri May 28
+    cal_2021 = RollBlackoutCalendar.comex_gold_rolls(2021, 2021, days_before=0, days_after=0)
+    assert cal_2021.is_blackout(date(2021, 5, 28))
+    assert not cal_2021.is_blackout(date(2021, 5, 31))
+
+    # Holiday boundary: Mar 31, 2018 was Sat and Mar 30 was Good Friday -> actual FND is Thu Mar 29
+    cal_2018 = RollBlackoutCalendar.comex_gold_rolls(2018, 2018, days_before=0, days_after=0)
+    assert cal_2018.is_blackout(date(2018, 3, 29))
+    assert not cal_2018.is_blackout(date(2018, 3, 30))
+
     # Verify arbiter uses MGC $10/pt multiplier for group_loss_halt_dollars
     ts = pd.to_datetime([
         "2024-01-02 09:00", "2024-01-02 10:00", "2024-01-02 11:00",

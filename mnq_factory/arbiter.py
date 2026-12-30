@@ -26,6 +26,30 @@ class EngineSpec:
             raise ValueError("max_trades_per_day must be a positive integer")
 
 
+def _easter_sunday(year: int) -> date:
+    """Gregorian Easter Sunday (Meeus/Jones/Butcher algorithm)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    el = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * el) // 451
+    month, day = divmod(h + el - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def _is_comex_month_end_holiday(day: date) -> bool:
+    """Return True if *day* is a COMEX full holiday that can fall on month-end of Jan/Mar/May/Jul/Sep/Nov."""
+    if day == _easter_sunday(day.year) - timedelta(days=2):  # Good Friday
+        return True
+    if day.month == 5 and day.weekday() == 0 and day.day >= 25:  # Memorial Day (last Monday of May)
+        return True
+    return False
+
+
 class RollBlackoutCalendar:
     def __init__(self, dates: Iterable[date | pd.Timestamp] = ()) -> None:
         self._dates = frozenset(self._date(day) for day in dates)
@@ -82,7 +106,7 @@ class RollBlackoutCalendar:
             for delivery_month in (2, 4, 6, 8, 10, 12):
                 first_of_delivery = date(year, delivery_month, 1)
                 last_prior = first_of_delivery - timedelta(days=1)
-                while last_prior.weekday() >= 5:
+                while last_prior.weekday() >= 5 or _is_comex_month_end_holiday(last_prior):
                     last_prior -= timedelta(days=1)
                 dates.extend(
                     last_prior + timedelta(days=offset)
