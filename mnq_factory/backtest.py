@@ -52,13 +52,26 @@ class BacktestResult:
 
 
 @dataclass(frozen=True)
+class _EngineReplayOrders:
+    sides: np.ndarray
+    risk: np.ndarray
+    reward_r: float | None
+    exits: np.ndarray | None
+    exit_if_unprofitable: np.ndarray | None
+
+
+@dataclass(frozen=True)
 class _MagnifiedEntries:
     state: "_ArbiterState"
     sessions: pd.DatetimeIndex
-    requests: Mapping[str, tuple[np.ndarray, np.ndarray, float]]
-    decision_rows: np.ndarray
+    requests: Mapping[str, _EngineReplayOrders]
+    entry_rows: np.ndarray
+    exit_rows: np.ndarray
+    decision_close: np.ndarray
     flatten: np.ndarray
+    entry_allowed: np.ndarray
     new_session: np.ndarray
+    stop_managers: Mapping[str, StagedStopManager]
 
 
 def _resting_prices(prices: pd.Series | None, index: pd.Index, name: str) -> np.ndarray:
@@ -116,6 +129,8 @@ def backtest_magnified(
     arbiter: "SingleSlotArbiter | None" = None,
     engine_orders: "Mapping[str, EngineOrders] | None" = None,
     flatten_at: time | None = None,
+    engine_stop_configs: Mapping[str, StagedStopConfig] | None = None,
+    no_new_entry_after: time | None = None,
 ) -> BacktestResult:
     """Replay raw 1m bars; signal bars use opening timestamps like fetch_intraday.
 
@@ -125,7 +140,9 @@ def backtest_magnified(
 
     In arbiter mode use fresh entry requests instead of persistent targets.
     Each request is eligible once, at the next consecutive bucket's open.
-    Brackets are set from the actual fill; flatten_at is a daily ET deadline.
+    Brackets are set from the actual fill. Entry and flatten deadlines are
+    independent ET times. Owner exits can use the next available bucket in the
+    same session even if one or more buckets are missing.
     """
     validate_bars(bars_1m)
     validate_bars(signal_bars)
@@ -165,35 +182,68 @@ def backtest_magnified(
     if arbiter is not None:
         if signals is not None or any(level is not None for level in (stop_price, target_price, initial_stop_price)):
             raise ValueError("arbiter mode uses engine orders instead of signals or absolute brackets")
-        if engine_orders is None or staged_stop_config is None or timeframe is None:
-            raise ValueError("arbiter mode requires engine orders, staged stops and a signal timeframe")
+        if engine_orders is None or timeframe is None:
+            raise ValueError("arbiter mode requires engine orders and a signal timeframe")
         if not isinstance(flatten_at, time) or flatten_at.tzinfo is not None:
             raise ValueError("arbiter mode requires a timezone-naive ET flatten_at time")
+        if no_new_entry_after is not None and (
+            not isinstance(no_new_entry_after, time) or no_new_entry_after.tzinfo is not None
+        ):
+            raise ValueError("no_new_entry_after must be a timezone-naive ET time")
         state = arbiter._new_state(signal_index, {name: order.entries for name, order in engine_orders.items()})
+        stop_configs = engine_stop_configs or {}
+        if not stop_configs.keys() <= engine_orders.keys() or any(
+            not isinstance(config, StagedStopConfig) for config in stop_configs.values()
+        ):
+            raise ValueError("engine_stop_configs must map registered engines to StagedStopConfig values")
+        if staged_stop_config is None and engine_orders.keys() - stop_configs.keys():
+            raise ValueError("arbiter mode requires staged stops for every engine")
+
+        def exit_flags(flags, name):
+            if flags is None:
+                return None
+            if not isinstance(flags, pd.Series) or not flags.index.equals(signal_index) or not flags.isin((0, 1)).all():
+                raise ValueError(f"{name} must be boolean and aligned to the signal bars")
+            return flags.to_numpy(dtype=bool)
+
         requests = {}
         for name, order in engine_orders.items():
             sides = order.entries.to_numpy(dtype=int)
             risk = _resting_prices(order.risk_points, signal_index, f"{name} risk_points")
             if np.isnan(risk[sides != 0]).any():
                 raise ValueError(f"{name} risk_points required for each entry")
-            requests[name] = sides, risk, order.reward_r
+            requests[name] = _EngineReplayOrders(
+                sides, risk, order.reward_r, exit_flags(order.exits, f"{name} exits"),
+                exit_flags(order.exit_if_unprofitable, f"{name} exit_if_unprofitable"),
+            )
         available = first_minute[bucket[first_minute] > 0]
         current = bucket[available]
         previous = current - 1
-        adjacent = (signal_index.take(current) - signal_index.take(previous)) == pd.Timedelta(minutes=MINUTES[timeframe])
-        eligible = adjacent & (signal_sessions.take(current) == signal_sessions.take(previous))
-        decision_rows = np.full(len(minute_index), -1, dtype=int)
-        decision_rows[available[eligible]] = previous[eligible]
+        bucket_length = pd.Timedelta(minutes=MINUTES[timeframe])
+        adjacent = signal_index.take(current) - signal_index.take(previous) == bucket_length
+        same_session = signal_sessions.take(current) == signal_sessions.take(previous)
+        entry_eligible = adjacent & same_session
+        exit_eligible = same_session & (minute_index.take(available) - signal_index.take(previous) >= bucket_length)
+        entry_rows = np.full(len(minute_index), -1, dtype=int)
+        exit_rows = np.full(len(minute_index), -1, dtype=int)
+        entry_rows[available[entry_eligible]] = previous[entry_eligible]
+        exit_rows[available[exit_eligible]] = previous[exit_eligible]
         local = minute_index.tz_convert(EXCHANGE_TZ)
-        deadline = flatten_at.hour * 3600 + flatten_at.minute * 60 + flatten_at.second + flatten_at.microsecond / 1e6
+        clock = local.hour * 3600 + local.minute * 60
+
+        def seconds(deadline):
+            return deadline.hour * 3600 + deadline.minute * 60 + deadline.second + deadline.microsecond / 1e6
+
+        allowed = clock < seconds(no_new_entry_after) if no_new_entry_after is not None else np.ones(len(clock), bool)
         entries = _MagnifiedEntries(
-            state, sessions, requests, decision_rows, local.hour * 3600 + local.minute * 60 >= deadline,
-            np.r_[False, sessions[1:] != sessions[:-1]],
+            state, sessions, requests, entry_rows, exit_rows, signal_bars["close"].to_numpy(),
+            clock >= seconds(flatten_at), allowed, np.r_[False, sessions[1:] != sessions[:-1]],
+            {name: StagedStopManager(stop_configs.get(name, staged_stop_config)) for name in requests},
         )
-        staged = StagedStopManager(staged_stop_config), None, expand(atr, "atr", lag=True)
+        staged = None, None, expand(atr, "atr", lag=True)
     else:
-        if engine_orders is not None or flatten_at is not None:
-            raise ValueError("engine_orders and flatten_at require an arbiter")
+        if any(item is not None for item in (engine_orders, flatten_at, engine_stop_configs, no_new_entry_after)):
+            raise ValueError("engine orders, entry/flatten times and engine stop configs require an arbiter")
         shifted = _position_targets(signals, signal_index)
         targets[first_minute] = shifted[bucket[first_minute]]
     if staged_stop_config is not None and arbiter is None:
@@ -243,13 +293,21 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
             side = 0
         pnl = side * (opening - previous_close) * MULTIPLIER if side else 0.0
         if entries is not None:
-            row = entries.decision_rows[i]
+            row = entries.entry_rows[i]
+            exit_row = entries.exit_rows[i]
             if entries.flatten[i]:
                 target = 0
-            elif not side and row >= 0 and not roll[i]:
+            elif side and exit_row >= 0:
+                order = entries.requests[owner.name]
+                if (order.exits is not None and order.exits[exit_row]) or (
+                    order.exit_if_unprofitable is not None and order.exit_if_unprofitable[exit_row]
+                    and side * (entries.decision_close[exit_row] - entry_price) <= 0
+                ):
+                    target = 0
+            elif not side and row >= 0 and not roll[i] and entries.entry_allowed[i]:
                 session = entries.sessions[i]
                 if not entries.state.is_blackout(session):
-                    requests = {name: sides[row] for name, (sides, _, _) in entries.requests.items()}
+                    requests = {name: order.sides[row] for name, order in entries.requests.items()}
                     owner = entries.state.select(session, requests)
                     if owner is not None:
                         target = requests[owner.name]
@@ -262,10 +320,11 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
                 entry_date, entry_price = day, opening
                 pnl -= fee
                 if entries is not None:
-                    _, risks, reward = entries.requests[owner.name]
-                    risk = risks[row]
+                    order = entries.requests[owner.name]
+                    risk = order.risk[row]
+                    manager = entries.stop_managers[owner.name]
                     manager.open_position(side, opening, opening - side * risk)
-                    bracket_target = opening + side * risk * reward
+                    bracket_target = np.nan if order.reward_r is None else opening + side * risk * order.reward_r
                     entries.state.record_fill(owner, session)
                 elif manager is not None:
                     manager.open_position(side, opening, initial[i])

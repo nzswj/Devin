@@ -17,6 +17,7 @@ class EngineSpec:
     priority: int
     max_trades_per_day: int | None = None
     group: str | None = None
+    trade_cap_group: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.priority, Integral):
@@ -96,14 +97,16 @@ class ArbiterResult:
 
 @dataclass(frozen=True)
 class EngineOrders:
-    """Fresh close-of-bar entry requests with fill-relative brackets in points and R."""
+    """Fresh close-of-bar entries and optional owner exits at the next bucket open."""
 
     entries: pd.Series
     risk_points: pd.Series
-    reward_r: float
+    reward_r: float | None
+    exits: pd.Series | None = None
+    exit_if_unprofitable: pd.Series | None = None
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.reward_r) or self.reward_r <= 0:
+        if self.reward_r is not None and (not math.isfinite(self.reward_r) or self.reward_r <= 0):
             raise ValueError("reward_r must be finite and positive")
 
 
@@ -112,6 +115,7 @@ class _ArbiterState:
         self.engines = engines
         self.config = config
         self.trades: Counter[tuple[pd.Timestamp, str]] = Counter()
+        self.group_trades: Counter[tuple[pd.Timestamp, str]] = Counter()
         self.losses: Counter[tuple[pd.Timestamp, str]] = Counter()
         self.pnl: Counter[tuple[pd.Timestamp, str]] = Counter()
         self.halted: set[tuple[pd.Timestamp, str]] = set()
@@ -123,9 +127,11 @@ class _ArbiterState:
     def select(self, day: pd.Timestamp, requests: Mapping[str, int]) -> EngineSpec | None:
         for engine in self.engines:
             cap = engine.max_trades_per_day
+            group = engine.trade_cap_group
+            fills = self.trades[day, engine.name] if group is None else self.group_trades[day, group]
             if (
                 requests[engine.name]
-                and (cap is None or self.trades[day, engine.name] < cap)
+                and (cap is None or fills < cap)
                 and (day, engine.group) not in self.halted
             ):
                 return engine
@@ -133,6 +139,8 @@ class _ArbiterState:
 
     def record_fill(self, engine: EngineSpec, day: pd.Timestamp) -> None:
         self.trades[day, engine.name] += 1
+        if engine.trade_cap_group is not None:
+            self.group_trades[day, engine.trade_cap_group] += 1
 
     def record_close(self, engine: EngineSpec, day: pd.Timestamp, net_pnl: float) -> None:
         group = engine.group
