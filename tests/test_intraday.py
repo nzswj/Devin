@@ -13,6 +13,7 @@ from mnq_factory.intraday import DatabentoProvider, LocalFileProvider, fetch_int
 from mnq_factory.metrics import out_of_sample, yearly_capital
 from mnq_factory.scorecard import score
 from mnq_factory.strategies import BaselineDonchian
+from mnq_factory.strategies.vol_channel_breakout import VolChannelBreakout
 
 
 def minute_history(timestamps, prices=None):
@@ -110,6 +111,58 @@ def test_preaggregated_and_invalid_input(tmp_path):
         fetch_intraday(p, day, day, "60m")
 
 
+def test_gzipped_minute_history_preserves_symbol_and_splits_roll_bucket(tmp_path):
+    path = tmp_path / "history.csv.gz"
+    timestamps = pd.date_range("2026-03-16 00:00Z", periods=8, freq="min")
+    minute_history(timestamps, np.array([100, 101, 102, 200, 201, 202, 203, 204])).assign(
+        symbol=["MNQH6"] * 3 + ["MNQM6"] * 5, instrument_id=1,
+    ).to_csv(path, index=False)
+    day = date(2026, 3, 16)
+    provider = LocalFileProvider(path)
+    minute = fetch_intraday(provider, day, day, "1m")
+    assert minute.index.tolist() == timestamps.tolist()
+    assert minute.symbol.tolist() == ["MNQH6"] * 3 + ["MNQM6"] * 5
+    assert minute.attrs["roll_jumps"] == 1
+    five = fetch_intraday(provider, day, day, "5m")
+    assert five.index.tolist() == timestamps[[0, 3, 5]].tolist()
+    assert five.symbol.tolist() == ["MNQH6", "MNQM6", "MNQM6"]
+    assert five.attrs["roll_jumps"] == 1
+    assert five[["open", "high", "low", "close", "volume"]].values.tolist() == [
+        [100, 104, 99, 103, 6], [200, 203, 199, 202, 4], [202, 206, 201, 205, 6],
+    ]
+    card = score(five, BaselineDonchian())
+    assert card.to_dict()["roll_jumps"] == 1
+    assert card.to_dict()["roll_gaps_in_pnl"] is False
+    assert "Roll gaps are excluded from execution P&L" in card.format_markdown()
+
+
+def test_gzipped_five_minute_input_supports_native_and_coarser_bars(tmp_path):
+    path = tmp_path / "five.csv.gz"
+    timestamps = pd.date_range("2026-03-16 00:00Z", periods=3, freq="5min")
+    minute_history(timestamps).assign(symbol="MNQH6").to_csv(path, index=False)
+    day = date(2026, 3, 16)
+    provider = LocalFileProvider(path, "5m")
+    assert fetch_intraday(provider, day, day, "5m").attrs["roll_jumps"] == 0
+    assert fetch_intraday(provider, day, day, "15m").volume.tolist() == [6]
+    with pytest.raises(ValueError, match="cannot upsample"):
+        fetch_intraday(provider, day, day, "1m")
+
+
+def test_vol_channel_scores_mid_bucket_roll_without_moving_contract_prices(tmp_path):
+    path = tmp_path / "mid-roll.csv"
+    timestamps = pd.date_range("2026-03-16 14:00Z", periods=30, freq="min")
+    minute_history(timestamps).assign(symbol=["old"] * 7 + ["new"] * 23).to_csv(path, index=False)
+    day = date(2026, 3, 16)
+    bars = fetch_intraday(LocalFileProvider(path), day, day, "15m")
+    assert bars.index.tolist() == timestamps[[0, 7, 15]].tolist()
+    assert bars.symbol.tolist() == ["old", "new", "new"]
+    assert bars.open.tolist() == [100, 107, 115]
+    assert bars.close.tolist() == [107, 115, 130]
+    assert score(bars, VolChannelBreakout()).to_dict()["roll_jumps"] == 1
+    with pytest.raises(ValueError, match="15m-aligned"):
+        VolChannelBreakout().generate_signals(bars.assign(symbol="old"), VolChannelBreakout.default_params)
+
+
 def test_databento_requests_continuous_symbols_and_caches(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABENTO_API_KEY", "fixture-only-key")
     calls = []
@@ -138,7 +191,9 @@ def test_databento_requests_continuous_symbols_and_caches(tmp_path, monkeypatch)
     assert bars.session.dt.strftime("%F").tolist() == ["2019-05-03", "2019-05-06"]
     assert bars.source.tolist() == ["Databento NQ.v.0", "Databento MNQ.v.0"]
     assert bars.attrs["instrument_switches"] == 1
-    assert "Roll gaps are included in P&L" in score(bars, BaselineDonchian()).format_markdown()
+    assert bars.attrs["roll_jumps"] == 1
+    assert bars.instrument_id.tolist() == [124, 125]
+    assert "Roll gaps are excluded from execution P&L" in score(bars, BaselineDonchian()).format_markdown()
     monkeypatch.delenv("DATABENTO_API_KEY")
     pd.testing.assert_frame_equal(fetch_intraday(provider, start, end, "60m"), bars)
     assert len(calls) == 2

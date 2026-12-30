@@ -175,6 +175,25 @@ def test_stop_and_target_use_actual_entry_open_then_exit_at_next_open(side, open
     assert (trade.entry_date, trade.exit_date) == (bars.index[-2], bars.index[-1])
 
 
+@pytest.mark.parametrize("roll_clock", ["10:00", "10:07"])
+def test_roll_reopens_with_stops_and_targets_based_on_new_contract_open(roll_clock):
+    bars = make_bars([
+        ("09:30", 100, 107, 100, 107),
+        ("09:45", 107, 108, 106, 107),
+        (roll_clock, 200, 201, 199, 200),
+        ("10:15", 200, 221, 199, 220),
+        ("10:30", 219, 220, 218, 219),
+    ], warmup=14)
+    bars["symbol"] = "old"
+    bars.loc[bars.index[-3]:, "symbol"] = "new"
+    targets = signals(bars, use_daily_ema_filter=0)
+    assert targets.iloc[-5:].tolist() == [1, 1, 1, 0, 1]
+    trades = backtest(bars, targets).trades
+    assert trades.entry_price.tolist() == [107, 200]
+    assert trades.exit_date.tolist() == list(bars.index[[-4, -1]])
+    assert trades.exit_price.tolist() == [107, 219]
+
+
 def test_plateau_grid_and_trial_accounting():
     assert isinstance(get_strategy(STRATEGY.name), VolChannelBreakout)
     params = STRATEGY.default_params

@@ -7,6 +7,29 @@ from conftest import make_bars
 from mnq_factory import data
 
 
+def test_contract_switches_detect_either_identifier_without_double_counting(bars):
+    contracts = bars.assign(symbol=["MNQ.v.0"] * 3 + ["MNQZ"] * 3,
+                            instrument_id=[1, 1, 2, 2, 3, 3])
+    assert data.contract_switches(contracts).tolist() == [False, False, True, True, True, False]
+    contracts.loc[contracts.index[3], "instrument_id"] = 3
+    assert data.contract_switches(contracts).tolist() == [False, False, True, True, False, False]
+
+
+@pytest.mark.parametrize("column", ["symbol", "instrument_id"])
+def test_contract_switches_ignores_blank_auxiliary_identifier(bars, column):
+    other = "instrument_id" if column == "symbol" else "symbol"
+    contracts = bars.assign(**{column: [None, "", "  "] * 2, other: [1, 1, 1, 2, 2, 2]})
+    assert data.contract_switches(contracts).tolist() == [False, False, False, True, False, False]
+
+
+def test_contract_switches_rejects_partial_and_all_blank_identifiers(bars):
+    with pytest.raises(ValueError, match="instrument_id must identify the contract"):
+        data.contract_switches(bars.assign(symbol="MNQH6", instrument_id=[1, None, "", 1, 1, 1]))
+    with pytest.raises(ValueError, match="symbol or instrument_id must identify the contract"):
+        data.contract_switches(bars.assign(symbol=" ", instrument_id=None))
+    assert data.contract_switches(bars) is None
+
+
 def test_proxy_cutoff_mnq_priority_gap_fill_and_csv_cache(tmp_path, monkeypatch):
     nq = make_bars(["2019-05-03", "2019-05-06", "2019-05-07"], [100, 103, 109], [100, 104, 110])
     mnq = make_bars(["2019-05-03", "2019-05-06"], [98, 106], [97, 108])

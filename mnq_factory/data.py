@@ -19,6 +19,26 @@ def session_dates(bars: pd.DataFrame) -> pd.DatetimeIndex:
     return bars.index
 
 
+def contract_switches(bars: pd.DataFrame) -> pd.Series | None:
+    columns = [column for column in ("symbol", "instrument_id") if column in bars]
+    switches = None
+    for column in columns:
+        contracts = bars[column]
+        missing = contracts.isna()
+        if pd.api.types.is_string_dtype(contracts.dtype):
+            missing |= contracts.astype("string").str.fullmatch(r"\s*", na=False)
+        if len(contracts) and missing.all():
+            continue
+        if missing.any():
+            raise ValueError(f"{column} must identify the contract on every bar")
+        changed = contracts.ne(contracts.shift())
+        changed.iloc[:1] = False
+        switches = changed if switches is None else switches | changed
+    if columns and switches is None:
+        raise ValueError(f"{' or '.join(columns)} must identify the contract on every bar")
+    return switches
+
+
 def validate_bars(bars: pd.DataFrame) -> None:
     intraday = "session" in bars
     if (

@@ -8,7 +8,7 @@ from numbers import Integral
 import pandas as pd
 
 from .backtest import MULTIPLIER, Costs
-from .data import session_dates, validate_bars
+from .data import contract_switches, session_dates, validate_bars
 
 
 @dataclass(frozen=True)
@@ -152,6 +152,8 @@ class SingleSlotArbiter:
                 halted.add(key)
 
         sessions = session_dates(bars)
+        switches = contract_switches(bars)
+        roll = switches.to_numpy() if switches is not None else [False] * len(bars)
         calendar = config.blackout_calendar
         blackout_days = {day for day in sessions.unique() if calendar and calendar.is_blackout(day)}
         requests = {name: series.to_numpy(dtype=int) for name, series in engine_signals.items()}
@@ -160,9 +162,14 @@ class SingleSlotArbiter:
         owner = pending_owner = None
         side = target = 0
         entry_price = 0.0
+        previous_close = 0.0
         last = len(bars) - 1
         for i, (day, opening, closing) in enumerate(zip(sessions, bars["open"], bars["close"])):
-            if owner is not None and not target:
+            if owner is not None and roll[i]:
+                record_close(owner, sessions[i - 1], side * (previous_close - entry_price) * MULTIPLIER - roundtrip_cost)
+                owner, pending_owner, target = None, None, 0
+                targets[-1], owners[-1] = 0, None
+            elif owner is not None and not target:
                 record_close(owner, day, side * (opening - entry_price) * MULTIPLIER - roundtrip_cost)
                 owner = None
             elif pending_owner is not None and not side:
@@ -191,6 +198,7 @@ class SingleSlotArbiter:
 
             targets.append(target)
             owners.append(pending_owner.name if pending_owner is not None else None)
+            previous_close = closing
             if i == last and owner is not None:
                 record_close(owner, day, side * (closing - entry_price) * MULTIPLIER - roundtrip_cost)
 

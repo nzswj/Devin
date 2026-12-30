@@ -14,7 +14,7 @@ import math
 
 import pandas as pd
 
-from ..data import session_dates, validate_bars
+from ..data import contract_switches, session_dates, validate_bars
 from ..intraday import EXCHANGE_TZ
 from ..strategy import Strategy, register_strategy
 
@@ -82,7 +82,10 @@ class VolChannelBreakout(Strategy):
             raise ValueError("vol_channel_breakout requires 15m intraday bars")
         validate_bars(bars)
         utc = bars.index.tz_convert("UTC")
-        if not utc.equals(utc.floor("15min")):
+        off_grid = utc != utc.floor("15min")
+        switches = contract_switches(bars)
+        rolls = switches.to_numpy() if switches is not None else [False] * len(bars)
+        if off_grid.any() and (switches is None or not rolls[off_grid].all()):
             raise ValueError("vol_channel_breakout requires 15m-aligned timestamps")
         for key in ("atr_window", "ema_window"):
             value = params[key]
@@ -106,8 +109,8 @@ class VolChannelBreakout(Strategy):
         targets = []
         position = 0
         entry_price = entry_atr = day_open = session = None
-        for day, minute, (opening, high, low, close), (prev_close, atr, ema) in zip(
-            prior.index, minutes, rows, daily_rows
+        for day, minute, roll, (opening, high, low, close), (prev_close, atr, ema) in zip(
+            prior.index, minutes, rolls, rows, daily_rows
         ):
             new_session = day != session
             if new_session:
@@ -124,7 +127,7 @@ class VolChannelBreakout(Strategy):
                 position = 0
                 entry_price = None
             elif position:
-                if entry_price is None:
+                if entry_price is None or roll:
                     entry_price, entry_atr = opening, atr
                 if position == 1:
                     exit_position = (

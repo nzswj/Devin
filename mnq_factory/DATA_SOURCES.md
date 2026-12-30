@@ -18,7 +18,7 @@ The default run requests `GLBX.MDP3` `ohlcv-1m` from the January 2016 session
 boundary through the December 2025 session close. Check
 [Databento's cost estimate](https://databento.com/docs/api-historical/basics/metered-pricing)
 and permissions before downloading. Raw 1-minute Parquet files are cached
-by requested date range in `.cache` and reused at all three timeframes. Cache hits
+by requested date range in `.cache` and reused at all supported timeframes. Cache hits
 do not require a key; `--no-cache` skips cache reads and writes. Keep licensed
 files out of Git and follow the provider's data terms.
 
@@ -29,16 +29,14 @@ uses the Sunday evening open of the first MNQ session. Both are quoted in index
 points; NQ proxy P&L uses the MNQ multiplier of $2/point (one-tenth of NQ's
 multiplier), not a division of the price. NQ proxy volume is not MNQ volume.
 
-Instrument IDs remain in the raw cache. The report counts instrument changes,
-including any NQ-to-MNQ transition, and warns in Markdown when detected. Raw
-roll gaps remain in OHLCV and P&L, and roll fills and costs are not simulated.
-**Raw continuous-contract output is for screening only.** Validate the history
-and roll treatment before using a score for acceptance. For research that needs
-to remove roll gaps, prepare a vetted series outside the scorer and feed it
-through the local provider; do not substitute an adjusted price level for the
-actual first-session close when determining yearly B.
+The report counts transitions in either `symbol` or `instrument_id` when
+available. On a detected switch the simulator closes any open position at
+the old contract's last close, with exit costs. The next bar can open a new
+trade if requested. Raw price gaps remain visible to indicators; use
+contract-aware indicators and validate the history before using a score for
+acceptance. Keep the actual first-session close for yearly B.
 
-## Local CSV or Parquet
+## Local CSV, gzipped CSV or Parquet
 
 Install `python -m pip install '.[intraday]'` (Parquet uses PyArrow).
 Export one continuous NQ/MNQ series in index points from your licensed source,
@@ -47,7 +45,8 @@ contract per timestamp and resolve and document the roll rule before import.
 The loader expects case-insensitive column names: a bar-start `timestamp`,
 `datetime`, `ts_event`, `ts`, or `date` and `time` pair (also supports a
 Parquet datetime index), plus `open,high,low,close,volume`. An optional
-`source` column supplies report labels. Timestamps may use UTC or ET
+`source` column supplies report labels. Supply `symbol` or `instrument_id`
+on every bar for automatic roll detection. Timestamps may use UTC or ET
 offsets; naive timestamps default to New York time, matching FinzData's
 documented intraday timestamps. For naive UTC specify `--data-timezone UTC`.
 
@@ -60,7 +59,7 @@ datetime,open,high,low,close,volume
 python -m mnq_factory.cli --provider local --data-file /path/to/history.csv --timeframe 15m --trials 1
 ```
 
-The input interval defaults to one minute. Pass `--data-timeframe 15m`,
+The input interval defaults to one minute. Pass `--data-timeframe 5m`, `15m`,
 `60m` or `4h` for pre-aggregated data. The declared input interval must
 divide the requested interval, and timestamps must align to the 18:00 ET
 session grid. The loader never upsamples, fills gaps, or assumes exported
@@ -75,7 +74,9 @@ start-stamped OHLCV and input interval/timezone; add its factory to
   via `America/New_York`. A session is selected by its trading date, not the
   timestamp's UTC date. Holidays, early closes, halts and missing periods are
   represented only by the source's observed bars.
-- Each interval is anchored at 18:00 ET and cannot cross sessions. OHLC is
+- Each interval is anchored at 18:00 ET and cannot cross sessions or detected
+  contract switches. A switch within a bucket starts a new bar at the first
+  timestamp of the new contract. OHLC is
   first open, highest high, lowest low, last close; volume is summed. A
   normal 4h session ends with a shorter 14:00–17:00 ET bucket. Empty buckets
   are omitted, so fills use the next **available** bar.
