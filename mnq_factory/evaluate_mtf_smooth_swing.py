@@ -22,8 +22,9 @@ REGISTERED_CONFIGURATIONS = 2
 
 
 def _summary(bars, signals, capital, costs, start=None, end=None):
+    prior_position = signals.shift(fill_value=0)
     bars, signals = bars.loc[start:end], signals.loc[start:end].copy()
-    if start is not None:
+    if start is not None and not signals.empty and prior_position.loc[signals.index[0]] != 0:
         signals.loc[~signals.eq(0).cummax()] = 0
     result = backtest(bars, signals, costs)
     returns = daily_returns(result, capital)
@@ -105,8 +106,7 @@ def main():
     result = backtest(hourly, signals, costs)
     session = hourly["session"]
     benchmark_sample = hourly.loc[session >= "2025-01-01"]
-    benchmark_signals = signals.loc[benchmark_sample.index]
-    m = _summary(benchmark_sample, benchmark_signals, yearly_capital(benchmark_sample), costs,
+    m = _summary(hourly, signals, yearly_capital(benchmark_sample), costs,
                  start=benchmark_sample.index[0])
     print("\n## True 60m/4H execution verification (not acceptance)\n")
     print(f"Yahoo returned {raw_count:,} NQ hourly rows. Excluded {offset_count} off-grid "

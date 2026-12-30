@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mnq_factory.backtest import backtest
+from mnq_factory.backtest import Costs, backtest
+from mnq_factory.evaluate_mtf_smooth_swing import _summary
+from mnq_factory.metrics import yearly_capital
 from mnq_factory.stops import StagedStopManager
 from mnq_factory.strategies import MTFSmoothSwing
 from mnq_factory.strategies import mtf_smooth_swing
@@ -34,6 +36,15 @@ def test_registered():
     assert isinstance(strategy, Strategy)
     assert isinstance(strategy, MTFSmoothSwing)
     assert 3 <= len(strategy.primary_params) <= 4
+
+
+@pytest.mark.parametrize("prior, expected_trades", [(0, 2), (1, 1), (-1, 1)])
+def test_fold_preserves_fresh_entry_but_skips_inherited_trade(prior, expected_trades):
+    bars = _bars(False).iloc[:7]
+    direction = prior or 1
+    signals = pd.Series([prior, direction, direction, 0, 1, 1, 0], index=bars.index)
+    summary = _summary(bars, signals, yearly_capital(bars), Costs(), start=bars.index[1])
+    assert summary["trades"] == expected_trades
 
 
 @pytest.mark.parametrize("intraday", [False, True])
