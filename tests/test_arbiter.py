@@ -5,8 +5,9 @@ import pandas as pd
 import pytest
 
 from conftest import make_bars
-from mnq_factory.arbiter import ArbiterConfig, EngineSpec, RollBlackoutCalendar, SingleSlotArbiter
+from mnq_factory.arbiter import ArbiterConfig, EngineSpec, IntradayExecution, RollBlackoutCalendar, SingleSlotArbiter
 from mnq_factory.backtest import Costs, backtest
+from mnq_factory.stops import StagedStopConfig
 
 
 def intraday(opens, session_sizes=None):
@@ -25,6 +26,25 @@ def arbitrate(bars, engines, config=ArbiterConfig(), **targets):
     return SingleSlotArbiter(engines, config).arbitrate(
         bars, {name: pd.Series(values, index=bars.index) for name, values in targets.items()},
     )
+
+
+@pytest.mark.parametrize(("side", "expected"), [(1, 98.25), (-1, 101.75)])
+def test_intraday_stop_fill_rounds_adversely_to_a_tradeable_tick(side, expected):
+    bars, _ = intraday([100.0] * 3)
+    index = bars.index
+    bars.loc[index[1], ["high", "low"]] = [102.0, 98.0]
+    costs = Costs()
+    result = SingleSlotArbiter([EngineSpec("a", 0)], ArbiterConfig(costs=costs)).arbitrate(
+        bars, {"a": pd.Series([side, 0, 0], index=index)},
+        execution=IntradayExecution(
+            {"a": pd.Series(1.6, index=index)}, {"a": StagedStopConfig()},
+            pd.Series([False, False, True], index=index),
+        ),
+    )
+    trade = result.execution.trades.iloc[0]
+    assert trade.exit_reason == "stop"
+    assert trade.exit_price == expected
+    assert trade.exit_price % costs.tick_size == 0
 
 
 def test_priority_ties_and_non_preemption():

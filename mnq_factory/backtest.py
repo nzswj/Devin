@@ -28,8 +28,12 @@ class Costs:
             raise ValueError("costs require positive commission and at least one tick/side")
 
     @property
+    def tick_size(self) -> float:
+        return TICK_SIZE
+
+    @property
     def per_side(self) -> float:
-        return self.commission_per_side + self.slippage_ticks_per_side * TICK_SIZE * MULTIPLIER
+        return self.commission_per_side + self.slippage_ticks_per_side * self.tick_size * MULTIPLIER
 
     def doubled(self) -> "Costs":
         return Costs(2 * self.commission_per_side, 2 * self.slippage_ticks_per_side)

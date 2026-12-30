@@ -223,7 +223,9 @@ class SingleSlotArbiter:
                 else:
                     stop = manager.on_bar(high, low, closing)
                     if stop.stopped:
-                        stop_price = stop.stop_price_checked
+                        tick = config.costs.tick_size
+                        round_stop = math.floor if side == 1 else math.ceil
+                        stop_price = round_stop(stop.stop_price_checked / tick) * tick
                         exit_price = min(opening, stop_price) if side == 1 else max(opening, stop_price)
                         reason = "stop"
                 if exit_price is not None:
