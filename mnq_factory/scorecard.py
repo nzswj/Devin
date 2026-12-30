@@ -195,6 +195,29 @@ class Scorecard:
             **intraday,
         })
 
+    def metric_values(self) -> dict[str, str]:
+        m = self.metrics
+        plateau, oos = m["plateau"], m["oos"]
+        n = _number
+        trial_count = m["total_trials"] if m["total_trials"] is not None else "unregistered"
+        return {
+            "annual_return": f"{m['annual_return']:.2%} (monthly {m['monthly_return']:.2%})",
+            "max_drawdown": f"{m['max_drawdown']:.2%}",
+            "return_drawdown": n(m["return_drawdown"]),
+            "profit_factor": f"{m['pf']:.2f} (2× {m['stress_pf']:.2f})",
+            "sharpe": n(m["sharpe"]),
+            "dsr": f"{n(m['dsr'], '.4f')} (N={trial_count})",
+            "recovery": f"{m['recovery_days']} (open drawdown at end: {'yes' if m['underwater_at_end'] else 'no'})",
+            "trade_expectancy": f"{n(m['trade_cost_multiple'])}× (USD {n(m['mean_trade_usd'])} net, USD {m['round_trip_usd']:.2f} cost)",
+            "sample": f"{m['trade_count']} trades; {m['years_elapsed']:.2f} years; "
+            f"2020 and 2022: {'yes' if m['includes_2020_and_2022'] else 'no'}; worst {m['worst_year_return']:.2%}",
+            "annual_stability": f"{m['profitable_year_fraction']:.2%} profitable; "
+            f"{m['consecutive_losing_years']} consecutive loss years; {m['without_best_year']:.2%} without best year",
+            "plateau": f"{n(plateau['fraction_pf_130'], '.2%')} at PF ≥ 1.30; "
+            f"{n(plateau['fraction_pf_140'], '.2%')} at PF ≥ 1.40; {plateau['neighbor_count']} neighbors",
+            "oos": f"PF {n(oos['pf_retention'], '.2%')}; annualized return {n(oos['return_retention'], '.2%')}",
+        }
+
     def format_markdown(self) -> str:
         m = self.metrics
         plateau, oos, trimmed = m["plateau"], m["oos"], m["trimmed"]
@@ -220,23 +243,7 @@ class Scorecard:
                 f"Data warning: {self.instrument_switches:,} instrument switches in unadjusted data. "
                 "Roll gaps are included in P&L; do not use this score for acceptance without roll validation.", "",
             ]
-        values = {
-            "annual_return": f"{m['annual_return']:.2%} (monthly {m['monthly_return']:.2%})",
-            "max_drawdown": f"{m['max_drawdown']:.2%}",
-            "return_drawdown": n(m["return_drawdown"]),
-            "profit_factor": f"{m['pf']:.2f} (2× {m['stress_pf']:.2f})",
-            "sharpe": n(m["sharpe"]),
-            "dsr": f"{n(m['dsr'], '.4f')} (N={trial_count})",
-            "recovery": f"{m['recovery_days']} (open drawdown at end: {'yes' if m['underwater_at_end'] else 'no'})",
-            "trade_expectancy": f"{n(m['trade_cost_multiple'])}× (USD {n(m['mean_trade_usd'])} net, USD {m['round_trip_usd']:.2f} cost)",
-            "sample": f"{m['trade_count']} trades; {m['years_elapsed']:.2f} years; "
-            f"2020 and 2022: {'yes' if m['includes_2020_and_2022'] else 'no'}; worst {m['worst_year_return']:.2%}",
-            "annual_stability": f"{m['profitable_year_fraction']:.2%} profitable; "
-            f"{m['consecutive_losing_years']} consecutive loss years; {m['without_best_year']:.2%} without best year",
-            "plateau": f"{n(plateau['fraction_pf_130'], '.2%')} at PF ≥ 1.30; "
-            f"{n(plateau['fraction_pf_140'], '.2%')} at PF ≥ 1.40; {plateau['neighbor_count']} neighbors",
-            "oos": f"PF {n(oos['pf_retention'], '.2%')}; annualized return {n(oos['return_retention'], '.2%')}",
-        }
+        values = self.metric_values()
         for key, (label, target, champion) in METRIC_LABELS.items():
             result.append(f"| {label} | {values[key]} | {target} | {champion} | {self.metric_statuses[key]} |")
         result.extend([

@@ -37,6 +37,25 @@ def test_priority_ties_and_non_preemption():
     assert result.active_engine.tolist() == ["slow", "slow", None, "first", None, "second"]
 
 
+def test_resting_stop_exits_at_stop_fill_and_blocks_same_bar_reentry():
+    bars, _ = intraday([100, 100, 90, 110, 110])
+    requests = {"trend": pd.Series([1, 0, 1, 0, 0], index=bars.index)}
+    seen = []
+
+    def resting_stop(i, engine, side, entry, entered):
+        seen.append((i, engine, side, entry, entered))
+        return 90.0 if i == 2 else None
+
+    arbiter = SingleSlotArbiter([EngineSpec("trend", 0)])
+    result = arbiter.arbitrate(bars, requests, stop_fill=resting_stop, should_hold=lambda *_: True)
+    assert seen == [(1, "trend", 1, 100, True), (2, "trend", 1, 100, False)]
+    assert result.signals.tolist() == [1, 1, 0, 0, 0]
+    simulation = backtest(bars, result.signals, stop_fills=result.stop_fills)
+    assert simulation.trades.exit_date.tolist() == [bars.index[2]]
+    assert simulation.trades.exit_price.tolist() == [90]
+    assert simulation.daily_pnl.sum() == pytest.approx(-22.24)
+
+
 def test_caps_count_filled_entries_not_intents_and_reset_by_exchange_session():
     bars, days = intraday([100] * 8, [4, 4])
     result = arbitrate(
