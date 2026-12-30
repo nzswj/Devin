@@ -5,12 +5,15 @@ import pandas as pd
 import pytest
 
 from mnq_factory.arbiter import EngineOrders
-from mnq_factory.intraday import EXCHANGE_TZ, aggregate_minutes
+from mnq_factory.intraday import EXCHANGE_TZ, aggregate_minutes, back_adjust_bars
+from mnq_factory.strategies import three_engine_arbiter
 from mnq_factory.strategies.three_engine_arbiter import (
-    BREAKOUT, MOMENTUM, OPENING, PULLBACK, ThreeEngineArbiter1m, ThreeEngineSignals, prior_day_regimes,
+    BREAKOUT, MOMENTUM, OPENING, PULLBACK, ThreeEngineArbiter1m, ThreeEngineSignals,
+    prior_day_ema_gap, prior_day_regimes,
 )
 from mnq_factory.trial_ledger import TrialLedger
 from scripts import wave13_three_engine_arbiter as wave
+from scripts import wave22_ct_stop_tightening as wave22
 
 
 OHLC = ["open", "high", "low", "close"]
@@ -134,6 +137,127 @@ def test_prior_day_rth_indicators_match_formula_ignore_current_day_and_future_ro
 def test_invalid_throttles(kwargs):
     with pytest.raises(ValueError, match=next(iter(kwargs))):
         ThreeEngineArbiter1m(**kwargs)
+
+
+@pytest.mark.parametrize("period", [20, 50])
+def test_prior_day_ema_matches_back_adjusted_rth_closes_without_looking_ahead(period):
+    days = pd.bdate_range("2020-03-02", periods=55, name="date")
+    raw = pd.concat([minutes(str(day.date()), start="15:55", end="16:05", price=1000. + i)
+                     for i, day in enumerate(days)])
+    raw.loc[raw["session"] >= days[20], OHLC] += 200.
+    raw.loc[raw["session"] >= days[20], "symbol"] = "M0"
+    raw.loc[raw.index.tz_convert(EXCHANGE_TZ).hour == 16, OHLC] += 30.
+    bars = aggregate_minutes(raw, "5m")
+    adjusted = back_adjust_bars(bars)
+    rth = adjusted.loc[adjusted.index.tz_convert(EXCHANGE_TZ).hour < 16]
+    close = rth.groupby("session")["close"].last().rename_axis("date")
+    expected = (close - close.ewm(span=period, min_periods=period, adjust=False).mean()).shift()
+    actual = prior_day_ema_gap(bars, period)
+    pd.testing.assert_series_equal(actual, expected, check_names=False)
+    assert actual.iloc[:period].isna().all()
+    assert actual.iloc[period] > 0
+
+    changed = bars.copy()
+    changed.loc[changed["session"] >= days[-2], OHLC] += 900.
+    changed.loc[changed["session"] >= days[-1], OHLC] += 300.
+    changed.loc[changed["session"] >= days[-1], "symbol"] = "U0"
+    pd.testing.assert_series_equal(prior_day_ema_gap(changed, period).iloc[:-1], actual.iloc[:-1])
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("scale", [.65, .75])
+def test_counter_trend_keeps_entry_and_tightens_stop_for_either_side(monkeypatch, side, scale):
+    day = "2020-01-06"
+    raw = _raw(day)
+    fill = timestamp(day, "09:50")
+    adverse = "low" if side == 1 else "high"
+    raw.loc[fill, adverse] = 1000. - side * 8
+    signals = _signals(raw, {OPENING: [(day, "09:45", 10)]})
+    order = signals.orders[OPENING]
+    signals.orders[OPENING] = replace(order, entries=order.entries * side)
+    gap = pd.Series(-side, index=pd.DatetimeIndex([day]))
+    monkeypatch.setattr(three_engine_arbiter, "prior_day_ema_gap", lambda *_: gap)
+    base = ThreeEngineArbiter1m().replay(raw, signals, [])
+    config = ThreeEngineArbiter1m(daily_ema_period=20, ct_stop_scale=scale)
+    result = config.replay(raw, signals, [])
+    pd.testing.assert_frame_equal(result.trades[["entry_date", "entry_price", "side"]],
+                                  base.trades[["entry_date", "entry_price", "side"]])
+    assert result.trade_engines == base.trade_engines == (OPENING,)
+    assert result.trades.loc[0, "exit_date"] == fill
+    assert result.trades.loc[0, "exit_price"] == 1000. - side * (10 * scale + .25)
+    assert base.trades.loc[0, "exit_date"] == timestamp(day, "16:40")
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_counter_trend_breakeven_arms_at_three_quarters_r_for_next_minute(monkeypatch, side):
+    day = "2020-01-06"
+    raw = _raw(day)
+    fill = timestamp(day, "09:50")
+    favorable = "high" if side == 1 else "low"
+    raw.loc[fill, favorable] = 1000. + side * (10 * .65 * .75)
+    signals = _signals(raw, {OPENING: [(day, "09:45", 10)]})
+    order = signals.orders[OPENING]
+    signals.orders[OPENING] = replace(order, entries=order.entries * side, reward_r=.70)
+    gap = pd.Series(-side, index=pd.DatetimeIndex([day]), dtype=float)
+    monkeypatch.setattr(three_engine_arbiter, "prior_day_ema_gap", lambda *_: gap)
+    base = ThreeEngineArbiter1m().replay(raw, signals, [])
+    config = ThreeEngineArbiter1m(daily_ema_period=50, ct_stop_scale=.65)
+    result = config.replay(raw, signals, [])
+    assert result.trades.loc[0, "exit_date"] == timestamp(day, "09:51")
+    assert result.trades.loc[0, "exit_price"] == 1000. - side * .25
+    assert base.trades.loc[0, "exit_date"] == timestamp(day, "16:40")
+    for unmodified in (side, 0., np.nan):
+        gap.iloc[0] = unmodified
+        unchanged = config.replay(raw, signals, [])
+        pd.testing.assert_frame_equal(unchanged.trades, base.trades)
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({"daily_ema_period": 20}, "set together"),
+    ({"daily_ema_period": 20.5, "ct_stop_scale": .65}, "daily_ema_period"),
+    ({"daily_ema_period": 20, "ct_stop_scale": 1.01}, "ct_stop_scale"),
+    ({"daily_ema_period": 20, "ct_stop_scale": .65, "ct_be_r": 1}, "ct_be_r"),
+])
+def test_invalid_counter_trend_configuration(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        ThreeEngineArbiter1m(**kwargs)
+
+
+@pytest.mark.parametrize("passes", [False, True])
+def test_wave22_preregisters_four_trials_and_seals_oos_behind_is_gate(tmp_path, monkeypatch, passes):
+    raw = _raw(*map(str, wave.IS))
+    ledger = TrialLedger(tmp_path / "state.json")
+    report = tmp_path / "scorecard.md"
+    chosen, counts = [], []
+    monkeypatch.setattr(wave.wave12, "load", lambda _: (raw, ()))
+    monkeypatch.setattr(ThreeEngineArbiter1m, "prepare", lambda *_: None)
+    monkeypatch.setattr(ThreeEngineArbiter1m, "replay", lambda *args: None)
+
+    def metrics(*args, **kwargs):
+        counts.append(ledger.total_trials)
+        m = {key: value for key, _, value, _, _ in wave.IS_BARS}
+        m.update(total_trials=419, without_best_year=.1, years_elapsed=4, stress_net_usd=1,
+                 trimmed={"pf": 1.1, "net_usd": 0})
+        m["return_drawdown"] = 2. if len(counts) == 3 else 1.3
+        m["dsr"] = .90 if passes and len(counts) in (2, 3) else .89
+        return m
+
+    def certify(root, received, trial, config, *args, **kwargs):
+        assert received.total_trials == 419 and len(counts) == 4
+        assert (config.daily_ema_period, config.ct_stop_scale, config.ct_be_r) == (50, .65, .75)
+        assert kwargs["check_is"] is wave22.is_failures
+        chosen.append(trial)
+        return "OOS hook called\n"
+
+    monkeypatch.setattr(wave22, "summarize_backtests", metrics)
+    monkeypatch.setattr(wave, "_certification", certify)
+    wave22.run(tmp_path, report, ledger)
+    assert counts == [419] * 4
+    assert ledger.wave_trials(wave22.WAVE) == 4
+    assert chosen == ([3] if passes else [])
+    assert ("No Wave 22 OOS evaluation" in report.read_text()) is not passes
+    with pytest.raises(ValueError, match="must not be replayed"):
+        wave22.run(tmp_path, report, ledger)
 
 
 @pytest.mark.parametrize("passes", [False, True])

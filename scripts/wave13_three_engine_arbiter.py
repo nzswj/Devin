@@ -121,15 +121,20 @@ def _split_result(result, lower, upper):
                           tuple(np.asarray(result.trade_engines, dtype=str)[within.to_numpy()]))
 
 
-def _plateau(config, trial, minutes, rolls, ledger):
-    axes = (*AXES, *(name for name in ("max_stop_pct_of_b", "chop_min_er20", "vol_regime_max_ann_vol",
-                                     "dd_throttle_pct") if getattr(config, name) is not None))
-    variants = [(axis, factor, replace(config, **{axis: round(getattr(config, axis) * factor, 10)}))
-                for axis in axes for factor in (.8, 1.2)]
+def _plateau(config, trial, minutes, rolls, ledger, *, axes=None, plateau_wave=PLATEAU_WAVE):
+    if axes is None:
+        axes = (*AXES, *(name for name in ("max_stop_pct_of_b", "chop_min_er20", "vol_regime_max_ann_vol",
+                                         "dd_throttle_pct") if getattr(config, name) is not None))
+    variants = []
+    for axis in axes:
+        baseline = getattr(config, axis)
+        for factor in (.8, 1.2):
+            value = round(baseline * factor) if isinstance(baseline, int) else round(baseline * factor, 10)
+            variants.append((axis, factor, replace(config, **{axis: value})))
     for axis, factor, variant in variants:
         notes = dict(phase="locked IS axial robustness", trial=trial, axis=axis, factor=factor,
                      parameters=asdict(variant))
-        ledger.record_wave(PLATEAU_WAVE, config.name, 1, json.dumps(notes, sort_keys=True), wave_limit=len(variants))
+        ledger.record_wave(plateau_wave, config.name, 1, json.dumps(notes, sort_keys=True), wave_limit=len(variants))
     results = []
     for axis, factor, variant in variants:
         result = variant.run(minutes, rolls, COSTS)
@@ -187,19 +192,21 @@ def _matrix(matrix, fmt):
     ]
 
 
-def _certification(root, ledger, trial, config, before, is_results, minutes, rolls):
-    plateau, neighbors = _plateau(config, trial, minutes, rolls, ledger)
+def _certification(root, ledger, trial, config, before, is_results, minutes, rolls, *,
+                   selection_m=LOCKED_M, wave_id="wave13", plateau_wave=PLATEAU_WAVE,
+                   axes=None, check_is=is_failures):
+    plateau, neighbors = _plateau(config, trial, minutes, rolls, ledger, axes=axes, plateau_wave=plateau_wave)
     total = ledger.total_trials
-    if total != LOCKED_M + len(neighbors):
+    if total != selection_m + len(neighbors):
         raise ValueError("axial registrations do not reconcile with the ledger")
     audited_is = dict(before, dsr=deflated_sharpe(daily_returns(is_results[0], yearly_capital(minutes)), total),
                       total_trials=total)
-    if failures := is_failures(audited_is):
+    if failures := check_is(audited_is):
         return "\n**淘汰 — audited IS failed:** " + ", ".join(failures) + ". OOS not evaluated.\n"
 
-    lock = ledger.path.with_name(ledger.path.name + ".wave13-oos-lock.json")
+    lock = ledger.path.with_name(ledger.path.name + f".{wave_id}-oos-lock.json")
     with lock.open("x", encoding="utf-8") as file:
-        json.dump(dict(trial=trial, parameters=asdict(config), selection_M=LOCKED_M,
+        json.dump(dict(trial=trial, parameters=asdict(config), selection_M=selection_m,
                        cumulative_M=total, holdout=[str(day) for day in OOS]), file, indent=2)
     full, rolls = _holdout_data(root)
     holdout = full.loc[full["session"].between(*map(pd.Timestamp, OOS))]
@@ -218,7 +225,7 @@ def _certification(root, ledger, trial, config, before, is_results, minutes, rol
     after = summarize_backtests(holdout, *after_results, COSTS, total, capital=capital)
     metrics = summarize_backtests(full, *combined, COSTS, total, capital=capital)
     pf_retention, return_retention = (_retention(after[key], before[key]) for key in ("pf", "annual_return"))
-    metrics.update(parameters=asdict(config), registered_trials=LOCKED_M, plateau=plateau, oos=dict(
+    metrics.update(parameters=asdict(config), registered_trials=selection_m, plateau=plateau, oos=dict(
         in_sample=_sample(audited_is, is_results[0]), out_of_sample=_sample(after, after_results[0]),
         is_gate_passed=True, pf_retention=pf_retention, return_retention=return_retention,
     ))
@@ -253,8 +260,9 @@ def _certification(root, ledger, trial, config, before, is_results, minutes, rol
         f"PF retention **{pf_retention:.2%}** and annual-return retention **{return_retention:.2%}** (both ≥70%). "
         f"**{'Pass' if oos_target else 'Fail'}.**",
         "", "## ±20% IS axial plateau", "",
-        "Axes: continuous engine parameters and active continuous throttles. Integer opening range and "
-        "loss-count settings are fixed.", "", "| Axis | Factor | Value | PF |", "|:---|---:|---:|---:|",
+        ("Axes: continuous engine parameters and active continuous throttles. Integer opening range and "
+         "loss-count settings are fixed." if axes is None else "One ±20% perturbation per listed axis."),
+        "", "| Axis | Factor | Value | PF |", "|:---|---:|---:|---:|",
         *[f"| {axis} | {factor:g} | {value:g} | {pf:.4f} |" for axis, factor, value, pf in neighbors],
         "", "## Active-day B-normalized family correlation (combined)", "",
         "Each pair uses sessions with nonzero P&L in either family; PR #15 combines breakout and pullback.",
