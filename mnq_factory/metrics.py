@@ -6,15 +6,17 @@ import numpy as np
 import pandas as pd
 from scipy.stats import kurtosis, norm, skew
 
-from .backtest import MULTIPLIER, BacktestResult, Costs, backtest
+from .backtest import BacktestResult, Costs, backtest
+from .contracts import MNQ, ContractSpec
 from .data import session_dates
 from .strategy import Strategy
 
 
-def yearly_capital(bars: pd.DataFrame) -> pd.Series:
+def yearly_capital(bars: pd.DataFrame, contract: ContractSpec = MNQ) -> pd.Series:
     sessions = session_dates(bars)
     closes = bars["close"].groupby(sessions).last() if "session" in bars else bars["close"]
-    return (closes.groupby(closes.index.year).first() * (MULTIPLIER * 0.20)).rename("B")
+    factor = contract.multiplier * contract.capital_margin_fraction
+    return (closes.groupby(closes.index.year).first() * factor).rename("B")
 
 
 def daily_returns(result: BacktestResult, capital: pd.Series) -> pd.Series:
@@ -179,14 +181,18 @@ def calculate_metrics(
     costs: Costs = Costs(),
     trials: int | None = None,
     in_sample_fraction: float = 0.7,
+    contract: ContractSpec | None = None,
 ) -> dict:
     if trials is not None and (type(trials) is not int or trials < 1):
         raise ValueError("registered trials must be a positive integer")
+    if contract is not None and contract != costs.contract:
+        raise ValueError("explicit contract must match costs.contract")
+    spec = contract or costs.contract
     params = dict(strategy.default_params)
     signals = strategy.generate_signals(bars, params)
     baseline = backtest(bars, signals, costs)
     stress = backtest(bars, signals, costs.doubled())
-    capital = yearly_capital(bars)
+    capital = yearly_capital(bars, spec)
     returns = daily_returns(baseline, capital)
     annual = returns.groupby(returns.index.year).sum()
     years = elapsed_years(returns.index)

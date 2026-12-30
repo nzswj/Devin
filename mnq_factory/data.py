@@ -104,12 +104,41 @@ def fetch_bars(start: date, end: date, cache_dir: Path | None = None) -> pd.Data
     bars = _stitch(nq, mnq).loc[str(start):str(end)].rename_axis("date")
     validate_bars(bars)
     if cache_path is not None:
-        cache_path.parent.mkdir(exist_ok=True, parents=True)
-        with NamedTemporaryFile(dir=cache_path.parent, suffix=".csv", delete=False) as handle:
-            temp_path = Path(handle.name)
-        try:
-            bars.to_csv(temp_path)
-            temp_path.replace(cache_path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+        _write_cache(bars, cache_path)
+    return bars
+
+
+def _write_cache(bars: pd.DataFrame, cache_path: Path) -> None:
+    cache_path.parent.mkdir(exist_ok=True, parents=True)
+    with NamedTemporaryFile(dir=cache_path.parent, suffix=".csv", delete=False) as handle:
+        temp_path = Path(handle.name)
+    try:
+        bars.to_csv(temp_path)
+        temp_path.replace(cache_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def fetch_mgc_bars(start: date, end: date, cache_dir: Path | None = None) -> pd.DataFrame:
+    """Fetch inclusive daily MGC sessions via Yahoo COMEX Gold (GC=F) proxy.
+
+    GC and MGC share the exact USD/troy oz price quote and 0.10 tick grid; MGC P&L
+    applies the $10/point MGC multiplier (1/10 of GC). Yahoo's native MGC=F feed
+    has a 10x scale break before 2012-04-27 and frequent OHLC violations/flat bars,
+    whereas GC=F is clean from 2012 onward (0 OHLC errors, 0.99994 close correlation
+    with MGC=F over 2016-2025).
+    """
+    if start > end or end >= date.today():
+        raise ValueError("expected start <= end and end before today (completed sessions only)")
+    cache_path = cache_dir / f"yahoo-mgc-gc-proxy-{start}-{end}.csv" if cache_dir is not None else None
+    if cache_path is not None and cache_path.exists():
+        bars = pd.read_csv(cache_path, index_col="date", parse_dates=["date"])
+        validate_bars(bars)
+        return bars
+
+    gc = _download("GC=F", start, end)
+    bars = gc.loc[str(start):str(end)].assign(source="GC=F (MGC proxy)").rename_axis("date")
+    validate_bars(bars)
+    if cache_path is not None:
+        _write_cache(bars, cache_path)
     return bars
