@@ -235,7 +235,7 @@ def test_intraday_accounting_uses_session_closes_and_keeps_trade_timestamps(tmp_
     assert baseline.trades.entry_date.iloc[0] == bars.index[1]
     assert baseline.daily_pnl.sum() == pytest.approx(baseline.trades.net_pnl.sum())
     assert backtest(bars, signals, Costs().doubled()).daily_pnl.sum() == pytest.approx(19.52)
-    assert yearly_capital(bars).to_dict() == pytest.approx({2021: 42.4, 2022: 46.8})
+    assert yearly_capital(bars).to_dict() == pytest.approx({2021: 40.0, 2022: 42.4})
 
 
 def test_chronological_holdout_splits_complete_sessions(tmp_path):
@@ -246,7 +246,7 @@ def test_chronological_holdout_splits_complete_sessions(tmp_path):
     ]).to_csv(path, index=False)
     bars = fetch_intraday(LocalFileProvider(path), date(2022, 1, 1), date(2022, 1, 6), "60m")
     signals = pd.Series(1, index=bars.index)
-    result = out_of_sample(bars, signals, yearly_capital(bars), Costs(), .5)
+    result = out_of_sample(bars, signals, yearly_capital(bars), Costs(), .5, enforce_is_gate=False)
     assert result["in_sample"]["end"] == "2022-01-04"
     assert result["out_of_sample"]["start"] == "2022-01-05"
     assert result["out_of_sample"]["end"] == "2022-01-06"
@@ -262,7 +262,7 @@ def write_cli_fixture(path):
     minute_history(times, prices).to_csv(path, index=False)
 
 
-@pytest.mark.parametrize(("timeframe", "count"), [("15m", 800), ("60m", 200), ("4H", 60)])
+@pytest.mark.parametrize(("timeframe", "count"), [("15m", 800), ("30m", 400), ("60m", 200), ("4H", 60)])
 def test_intraday_cli_fixture(timeframe, count, tmp_path, capsys):
     path = tmp_path / "minute.csv"
     write_cli_fixture(path)

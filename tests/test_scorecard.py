@@ -81,6 +81,16 @@ def test_metric_redlines(champion, changes, metric):
     assert verdict == "淘汰"
 
 
+def test_profitable_oos_with_353_percent_retention_cannot_rescue_failed_is(champion):
+    before = dict(pf=1.8, annual_return=.0507, max_drawdown=.02, return_drawdown=2.53, sharpe=1.2, recovery_days=50)
+    oos = dict(in_sample=before, out_of_sample={"pf": 1.8, "annual_return": .1791},
+               pf_retention=1., return_retention=.1791 / .0507)
+    assert evaluate(champion | {"oos": oos})[0]["oos"] == "redline"
+    oos["in_sample"] = before | {"annual_return": .25}
+    assert evaluate(champion | {"oos": oos})[0]["oos"] == "pass"
+    assert evaluate(champion | {"oos": oos | {"is_gate_passed": False}})[0]["oos"] == "redline"
+
+
 def test_borderline_is_single_and_never_return_drawdown(champion):
     m = champion | {"annual_return": 0.209, "return_drawdown": 1.3}
     statuses, _, verdict = evaluate(m)

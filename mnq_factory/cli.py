@@ -5,7 +5,9 @@ from pathlib import Path
 
 from .backtest import Costs
 from .data import fetch_bars
-from .intraday import INTRADAY_PROVIDERS, INTRADAY_TIMEFRAMES, MINUTES, ProviderOptions, fetch_intraday
+from .intraday import (
+    INTRADAY_PROVIDERS, INTRADAY_TIMEFRAMES, MINUTES, ProviderOptions, aggregate_minutes, fetch_intraday,
+)
 from .scorecard import QCReproduction, score
 from .strategies import BaselineDonchian
 from .strategy import get_strategy, load_strategy
@@ -51,6 +53,7 @@ def main(argv: list[str] | None = None) -> None:
         qc = QCReproduction(*args.qc) if args.qc is not None else None
         options = ProviderOptions(None if args.no_cache else args.cache_dir,
                                   args.data_file, args.data_timeframe, args.data_timezone)
+        bars_1m = None
         if args.timeframe == "1d":
             if args.provider not in (None, "yahoo") or options.has_file_options:
                 raise ValueError("1d uses the Yahoo provider without file options")
@@ -60,8 +63,12 @@ def main(argv: list[str] | None = None) -> None:
                 supported = ", ".join(INTRADAY_PROVIDERS)
                 raise ValueError(f"intraday requires an explicit --provider ({supported})")
             provider = INTRADAY_PROVIDERS[args.provider](options)
-            bars = fetch_intraday(provider, args.start, args.end, args.timeframe)
-        card = score(bars, strategy, costs, args.trials, args.in_sample_fraction, qc)
+            if args.timeframe in ("5m", "15m", "30m"):
+                bars_1m = fetch_intraday(provider, args.start, args.end, "1m")
+                bars = aggregate_minutes(bars_1m, args.timeframe)
+            else:
+                bars = fetch_intraday(provider, args.start, args.end, args.timeframe)
+        card = score(bars, strategy, costs, args.trials, args.in_sample_fraction, qc, bars_1m=bars_1m)
         markdown = card.format_markdown()
         if args.md_out:
             args.md_out.write_text(markdown, encoding="utf-8")

@@ -32,9 +32,9 @@ multiplier), not a division of the price. NQ proxy volume is not MNQ volume.
 The report counts transitions in either `symbol` or `instrument_id` when
 available. On a detected switch the simulator closes any open position at
 the old contract's last close, with exit costs. The next bar can open a new
-trade if requested. Raw price gaps remain visible to indicators; use
-contract-aware indicators and validate the history before using a score for
-acceptance. Keep the actual first-session close for yearly B.
+trade if requested. The factory computes indicators on difference-back-adjusted
+OHLC while retaining raw OHLC for execution and annual B. Verify contract
+identifiers are present to allow switch detection and adjustment.
 
 ## Local CSV, gzipped CSV or Parquet
 
@@ -80,13 +80,16 @@ start-stamped OHLCV and input interval/timezone; add its factory to
   first open, highest high, lowest low, last close; volume is summed. A
   normal 4h session ends with a shorter 14:00–17:00 ET bucket. Empty buckets
   are omitted, so fills use the next **available** bar.
-- Decisions are made at bar close and execute on the next bar's open. P&L is
+- On the 5m, 15m and 30m signal timeframes, decisions execute at the first
+  observed 1m open of the next signal bucket. Resting orders and staged stops
+  replay on the raw minutes. P&L is
   summed by session before applying yearly B, computing drawdown/recovery,
-  or calculating daily Sharpe and DSR. B is the first observed session's
-  final close of the year × $2/point × 20%; Yahoo's daily quote/settlement
+  or calculating daily Sharpe and DSR. B is the prior year's last raw
+  session close × $2/point × 20% (first raw open for the first year only).
+  Yahoo's daily quote/settlement
   may differ from the last intraday trade. The holdout splits on whole sessions.
   Do not treat a partial first year or a clipped first session as a valid
-  annual benchmark: confirm the input covers the year's first session and close.
+  annual benchmark: confirm the input covers the first session and year-end closes.
 
 ## Why Syncster is not a provider
 

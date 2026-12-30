@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from ..backtest import BacktestResult, Costs, MULTIPLIER, TICK_SIZE, backtest
+from ..backtest import BacktestResult, Costs, MULTIPLIER, TICK_SIZE, backtest, backtest_magnified
 from ..data import contract_switches, validate_bars
 from ..intraday import EXCHANGE_TZ
 from ..metrics import yearly_capital
@@ -25,11 +25,21 @@ class Wave7Rth:
         self.entry_scale = entry_scale
         self.reward_r = reward_r
 
-    def run(self, bars: pd.DataFrame, roll_sessions: Iterable[date], costs: Costs = Costs()) -> BacktestResult:
-        orders = self.orders(bars, roll_sessions, costs)
+    def run(
+        self, bars: pd.DataFrame, roll_sessions: Iterable[date], costs: Costs = Costs(),
+        *, bars_1m: pd.DataFrame | None = None, capital: pd.Series | None = None,
+    ) -> BacktestResult:
+        orders = self.orders(bars, roll_sessions, costs, capital=capital)
+        if bars_1m is not None:
+            return backtest_magnified(
+                bars_1m, bars, orders.side, costs, stop_price=orders.stop, target_price=orders.limit,
+            )
         return backtest(bars, orders.side, costs, stop_price=orders.stop, target_price=orders.limit)
 
-    def orders(self, bars: pd.DataFrame, roll_sessions: Iterable[date], costs: Costs = Costs()) -> pd.DataFrame:
+    def orders(
+        self, bars: pd.DataFrame, roll_sessions: Iterable[date], costs: Costs = Costs(),
+        *, capital: pd.Series | None = None,
+    ) -> pd.DataFrame:
         validate_bars(bars)
         if (bars.attrs.get("timeframe") != "5m" or not {"session", "symbol", "volume"}.issubset(bars)):
             raise ValueError("Wave 7 requires 5m session bars with contract symbols and volume")
@@ -38,8 +48,8 @@ class Wave7Rth:
         minute = np.asarray(clock.hour * 60 + clock.minute)
         if (minute % 5 != 0).any():
             raise ValueError("Wave 7 requires 5m-aligned bars")
-        capital = yearly_capital(bars)
-        first_sessions = bars.groupby(bars.session.dt.year).session.first()
+        if capital is None:
+            capital = yearly_capital(bars)
         switches = contract_switches(bars)
         blocked = set(pd.to_datetime(list(roll_sessions)))
         first_switch = pd.Series(np.flatnonzero(switches), index=bars.session[switches]).groupby(level=0).first()
@@ -48,7 +58,7 @@ class Wave7Rth:
         limit = np.full(len(bars), np.nan)
         rth = bars.iloc[np.flatnonzero((minute >= 570) & (minute <= 950))]
         for session, session_bars in rth.groupby("session"):
-            if session in blocked or session == first_sessions[session.year] or _is_early_close(session.date()):
+            if session in blocked or _is_early_close(session.date()):
                 continue
             rows = bars.index.get_indexer(session_bars.index)
             roll = first_switch.get(session, len(bars))
