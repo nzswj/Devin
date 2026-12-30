@@ -100,3 +100,27 @@ minutes for the March 2 session. Fourteen consecutive-minute jumps of
 instrument IDs or roll map to reconcile them. The 2016–2025 OHLC values were
 on the quarter-point grid to within floating-point tolerance. Matching daily
 levels was not sufficient to trust the unlabelled intraday discontinuities.
+
+## Micro Gold (MGC) history
+
+Pass `--contract MGC` to score strategies under the COMEX Micro Gold contract
+specification (`$10/point`, tick `0.10` = `$1.00`, default commission `$0.85/side`,
+`>= 1` tick slippage/side, annual benchmark `B = first_session_close × $10 × 20%`).
+
+- **Daily (`1d`, Yahoo Finance `GC=F` proxy)**: `fetch_mgc_bars` downloads
+  COMEX Gold continuous futures (`GC=F`) and applies MGC's `$10/point` multiplier
+  (1/10 of GC's `$100/point`, identical USD/troy oz quote and `0.10` tick grid).
+  Verified span: `2012-01-01` through `2026-12-28` (`2,514` bars in the default
+  `2016-01-01` to `2025-12-31` window, `0` OHLC violations, `0.999937` close
+  correlation and `0.0376%` median close difference vs `MGC=F` over `2016–2025`).
+  Yahoo's native `MGC=F` daily feed is **not** used because it contains a 10× scale
+  break prior to `2012-04-27`, `182` OHLC violations, `13.9%` flat OHLC bars, and
+  `9.0%` zero-volume days across `2010–2026`. Prior to `2012`, `GC=F` also has `25`
+  OHLC anomalies (`2010–2011`), so `validate_bars` enforces `2012+` clean windows.
+- **Intraday (`15m` / `60m` / `4h`)**: `--provider databento --contract MGC`
+  requests `GLBX.MDP3` `ohlcv-1m` for `MGC.v.0` (continuous volume-ranked,
+  unadjusted) and caches to `.cache/databento-glbx-mgc-v0-1m-<start>-<end>.parquet`.
+  Licensed local CSV/Parquet files work with `--provider local --contract MGC`.
+  Yahoo `GC=F` `60m` is capped to ~2 years (`2025-01-02` to `2026-12-28`, `509`
+  sessions) and is therefore screening-only (insufficient for V1.2's `>= 5` year
+  and `2020/2022` coverage requirement).

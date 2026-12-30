@@ -182,11 +182,15 @@ class Scorecard:
             }
         return _json_value({
             "strategy": self.strategy,
+            "contract": self.costs.contract.symbol,
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
             "bars": self.bars,
             "sources": self.sources,
-            "costs": vars(self.costs),
+            "costs": {
+                "commission_per_side": self.costs.commission_per_side,
+                "slippage_ticks_per_side": self.costs.slippage_ticks_per_side,
+            },
             "metrics": self.metrics,
             "metric_statuses": self.metric_statuses,
             "gates": self.gates,
@@ -203,7 +207,7 @@ class Scorecard:
         sample = (f"{self.bars:,} daily bars" if self.timeframe == "1d" else
                   f"{self.bars:,} {self.timeframe} bars across {self.sessions:,} sessions")
         result = [
-            f"# MNQ scorecard: `{self.strategy}` — **{self.verdict}**", "",
+            f"# {self.costs.contract.symbol} scorecard: `{self.strategy}` — **{self.verdict}**", "",
             f"{self.start} to {self.end} ({sample}). Sources: "
             + (", ".join(f"`{source}` × {count:,}" for source, count in self.sources.items()) or "not supplied")
             + ".",

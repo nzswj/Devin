@@ -72,22 +72,31 @@ def _databento_client():
 @dataclass(frozen=True)
 class DatabentoProvider:
     cache_dir: Path | None = None
+    contract: str = "MNQ"
     timeframe = "1m"
     timezone = "UTC"
 
     def load(self, start: date, end: date) -> pd.DataFrame:
-        path = (self.cache_dir / f"databento-glbx-v0-1m-{start}-{end}.parquet"
+        symbol_key = self.contract.strip().upper()
+        if symbol_key not in ("MNQ", "MGC"):
+            raise ValueError(f"DatabentoProvider supports MNQ or MGC, got {self.contract!r}")
+        prefix = "databento-glbx-v0-1m" if symbol_key == "MNQ" else "databento-glbx-mgc-v0-1m"
+        path = (self.cache_dir / f"{prefix}-{start}-{end}.parquet"
                 if self.cache_dir is not None else None)
         if path is not None and path.exists():
             return _read_parquet(path)
         client = _databento_client()
         first, last = _cme_time(start, -6), _cme_time(end, 17)
-        cutoff = _cme_time(MNQ_LAUNCH.date(), -6)
+        if symbol_key == "MNQ":
+            cutoff = _cme_time(MNQ_LAUNCH.date(), -6)
+            segments = (
+                ("NQ.v.0", first, min(last, cutoff)),
+                ("MNQ.v.0", max(first, cutoff), last),
+            )
+        else:
+            segments = (("MGC.v.0", first, last),)
         frames = []
-        for symbol, left, right in (
-            ("NQ.v.0", first, min(last, cutoff)),
-            ("MNQ.v.0", max(first, cutoff), last),
-        ):
+        for symbol, left, right in segments:
             if left >= right:
                 continue
             try:
@@ -124,6 +133,7 @@ class ProviderOptions:
     data_file: Path | None = None
     data_timeframe: str | None = None
     data_timezone: str | None = None
+    contract: str = "MNQ"
 
     @property
     def has_file_options(self) -> bool:
@@ -133,7 +143,7 @@ class ProviderOptions:
 def _databento_provider(options: ProviderOptions) -> IntradayProvider:
     if options.has_file_options:
         raise ValueError("file options require --provider local")
-    return DatabentoProvider(options.cache_dir)
+    return DatabentoProvider(options.cache_dir, options.contract)
 
 
 def _local_provider(options: ProviderOptions) -> IntradayProvider:

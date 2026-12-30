@@ -7,7 +7,7 @@ from numbers import Integral
 
 import pandas as pd
 
-from .backtest import MULTIPLIER, Costs
+from .backtest import Costs
 from .data import session_dates, validate_bars
 
 
@@ -59,6 +59,33 @@ class RollBlackoutCalendar:
                 friday = fifteenth + timedelta(days=(4 - fifteenth.weekday()) % 7)
                 dates.extend(
                     friday + timedelta(days=offset)
+                    for offset in range(-days_before, days_after + 1)
+                )
+        return cls(dates)
+
+    @classmethod
+    def comex_gold_rolls(
+        cls, start_year: int, end_year: int, days_before: int = 1, days_after: int = 0,
+    ) -> "RollBlackoutCalendar":
+        """Build calendar-day windows around active COMEX gold first-notice roll boundaries.
+
+        Active COMEX gold (GC/MGC) delivery months are Feb, Apr, Jun, Aug, Oct, Dec,
+        with first notice day on the last business day of the preceding month.
+        """
+        if start_year > end_year:
+            raise ValueError("start_year must be <= end_year")
+        if any(not isinstance(days, Integral) or days < 0 for days in (days_before, days_after)):
+            raise ValueError("blackout window lengths must be nonnegative integers")
+        days_before, days_after = int(days_before), int(days_after)
+        dates = []
+        for year in range(start_year, end_year + 1):
+            for delivery_month in (2, 4, 6, 8, 10, 12):
+                first_of_delivery = date(year, delivery_month, 1)
+                last_prior = first_of_delivery - timedelta(days=1)
+                while last_prior.weekday() >= 5:
+                    last_prior -= timedelta(days=1)
+                dates.extend(
+                    last_prior + timedelta(days=offset)
                     for offset in range(-days_before, days_after + 1)
                 )
         return cls(dates)
@@ -125,6 +152,7 @@ class SingleSlotArbiter:
         count_limits = config.group_max_daily_losses or {}
         dollar_limits = config.group_loss_halt_dollars or {}
         roundtrip_cost = 2 * config.costs.per_side
+        multiplier = config.costs.contract.multiplier
         trades: Counter[tuple[pd.Timestamp, str]] = Counter()
         group_losses: Counter[tuple[pd.Timestamp, str]] = Counter()
         group_pnl: Counter[tuple[pd.Timestamp, str]] = Counter()
@@ -163,7 +191,7 @@ class SingleSlotArbiter:
         last = len(bars) - 1
         for i, (day, opening, closing) in enumerate(zip(sessions, bars["open"], bars["close"])):
             if owner is not None and not target:
-                record_close(owner, day, side * (opening - entry_price) * MULTIPLIER - roundtrip_cost)
+                record_close(owner, day, side * (opening - entry_price) * multiplier - roundtrip_cost)
                 owner = None
             elif pending_owner is not None and not side:
                 owner = pending_owner
@@ -192,7 +220,7 @@ class SingleSlotArbiter:
             targets.append(target)
             owners.append(pending_owner.name if pending_owner is not None else None)
             if i == last and owner is not None:
-                record_close(owner, day, side * (closing - entry_price) * MULTIPLIER - roundtrip_cost)
+                record_close(owner, day, side * (closing - entry_price) * multiplier - roundtrip_cost)
 
         return ArbiterResult(
             pd.Series(targets, index=bars.index, name="signals", dtype=int),

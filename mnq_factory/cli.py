@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 from .backtest import Costs
-from .data import fetch_bars
+from .contracts import CONTRACTS, get_contract
+from .data import fetch_bars, fetch_mgc_bars
 from .intraday import INTRADAY_PROVIDERS, INTRADAY_TIMEFRAMES, MINUTES, ProviderOptions, fetch_intraday
 from .scorecard import QCReproduction, score
 from .strategies import BaselineDonchian
@@ -12,7 +13,9 @@ from .strategy import get_strategy, load_strategy
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Score a fixed one-contract MNQ strategy.")
+    parser = argparse.ArgumentParser(description="Score a fixed one-contract futures strategy.")
+    parser.add_argument("--contract", type=str.upper, choices=tuple(sorted(CONTRACTS)), default="MNQ",
+                        help="futures contract specification (default: MNQ)")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--strategy", help="registered strategy name (default: baseline_donchian)")
     selection.add_argument("--strategy-spec", help="external plugin module:ClassName")
@@ -30,8 +33,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache"))
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--trials", type=int, help="all prior TV/Python trials including this baseline, excluding this run's grid")
-    parser.add_argument("--commission", type=float, default=Costs.commission_per_side)
-    parser.add_argument("--slippage-ticks", type=float, default=Costs.slippage_ticks_per_side)
+    parser.add_argument("--commission", type=float, default=None,
+                        help="commission per side in USD (defaults to contract spec)")
+    parser.add_argument("--slippage-ticks", type=float, default=None,
+                        help="slippage ticks per side (defaults to contract spec)")
     parser.add_argument("--in-sample-fraction", type=float, default=0.7)
     parser.add_argument("--qc", type=float, nargs=3, metavar=("COUNT_DIFF", "NET_DIFF", "SAME_DIR"),
                         help="externally verified QC trade count difference, profit difference and same-direction fill fractions")
@@ -47,14 +52,20 @@ def main(argv: list[str] | None = None) -> None:
             load_strategy(args.strategy_spec) if args.strategy_spec
             else get_strategy(args.strategy or BaselineDonchian.name)
         )
-        costs = Costs(args.commission, args.slippage_ticks)
+        contract = get_contract(args.contract)
+        costs = Costs.for_contract(contract, args.commission, args.slippage_ticks)
         qc = QCReproduction(*args.qc) if args.qc is not None else None
         options = ProviderOptions(None if args.no_cache else args.cache_dir,
-                                  args.data_file, args.data_timeframe, args.data_timezone)
+                                  args.data_file, args.data_timeframe, args.data_timezone,
+                                  contract.symbol)
         if args.timeframe == "1d":
             if args.provider not in (None, "yahoo") or options.has_file_options:
                 raise ValueError("1d uses the Yahoo provider without file options")
-            bars = fetch_bars(args.start, args.end, options.cache_dir)
+            bars = (
+                fetch_mgc_bars(args.start, args.end, options.cache_dir)
+                if contract.symbol == "MGC"
+                else fetch_bars(args.start, args.end, options.cache_dir)
+            )
         else:
             if args.provider not in INTRADAY_PROVIDERS:
                 supported = ", ".join(INTRADAY_PROVIDERS)
