@@ -19,6 +19,7 @@ class EngineSpec:
     group: str | None = None
     trade_cap_group: str | None = None
     entry_window: tuple[time, time] | None = None
+    skip_after_daily_fills: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.priority, Integral):
@@ -138,6 +139,7 @@ class _ArbiterState:
                 requests[engine.name]
                 and (cap is None or fills < cap)
                 and (day, engine.group) not in self.halted
+                and not any(self.trades[day, name] for name in engine.skip_after_daily_fills)
             ):
                 return engine
         return None
@@ -177,6 +179,8 @@ class SingleSlotArbiter:
         self._names = {engine.name for engine in self._engines}
         if not self._engines or len(self._names) != len(self._engines):
             raise ValueError("register at least one engine and use unique engine names")
+        if any(set(engine.skip_after_daily_fills) - (self._names - {engine.name}) for engine in self._engines):
+            raise ValueError("daily fill exclusions must reference other registered engines")
         self._config = config
 
     def _new_state(
