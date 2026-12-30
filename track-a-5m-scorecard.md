@@ -2,7 +2,7 @@
 
 The fixed candidate failed V1.2 and the Tradeify 50K evaluation drawdown check. Do not advance it to QuantConnect, paper trading, a portfolio, or live trading. This is a negative result, not Ace certification.
 
-Ran on the [Databento MNQ release](https://github.com/nzswj/Devin/releases/tag/data-mnq-2020-2026); both local SHA-256 digests matched the GitHub release digests. The requested range was 2020-01-01 to 2026-11-26; the first available CME session was 2020-01-02. The run used 136,901 cash-hours 5-minute bars and marked daily P&L on 1,786 Globex sessions. The [preregistered protocol](track-a-5m-trials.md) froze the candidate and holdout before any performance run. All **81** configurations (one center, 80 IS-only neighbors, zero TV) completed; no neighbor was used to select a different candidate.
+Ran on the [Databento MNQ release](https://github.com/nzswj/Devin/releases/tag/data-mnq-2020-2026); both local SHA-256 digests matched the GitHub release digests. The requested range was 2020-01-01 to 2026-11-26; the first available CME session was 2020-01-02. The run used 136,901 cash-hours 5-minute bars and marked daily P&L on 1,786 Globex sessions. The [preregistered protocol](track-a-5m-trials.md) froze the candidate and holdout before any performance run. This scorecard reflects the PR #14 execution bug-fix rerun: all **81** original configurations (one center, 80 IS-only neighbors, zero TV) completed again, and the frozen center was rerun once on the original OOS window. No configurations or selection rules changed; this is not a new independent holdout.
 
 ## V1.2 acceptance metrics
 
@@ -10,36 +10,36 @@ Only the full column receives the strategy-level verdict. The two holdout-relate
 
 | Metric | IS: 2020-01-02–2023-12-29 | OOS: 2024-01-02–2026-11-26 | Full | Full result |
 |---|---:|---:|---:|---|
-| Simple annualized net return (monthly) | −20.950318% (−1.745860%) | −10.919146% (−0.909929%) | −16.707599% (−1.392300%) | Redline |
-| Max drawdown / annual B | 110.397204% | 68.635710% | 140.312995% | Redline |
-| Annual return / max drawdown | −0.189772 | −0.159088 | −0.119074 | Redline |
-| PF (double costs) | 0.966402 (0.914819) | 0.965032 (0.926750) | 0.965726 (0.920684) | Redline |
-| Daily-equity Sharpe | −0.369959 | −0.254723 | −0.326223 | Redline |
-| Deflated Sharpe (N = 81) | 0.000716421 | 0.001937932 | 0.000467333 | Redline |
+| Simple annualized net return (monthly) | −20.056772% (−1.671398%) | −10.919146% (−0.909929%) | −16.190825% (−1.349235%) | Redline |
+| Max drawdown / annual B | 106.830289% | 68.635710% | 136.746081% | Redline |
+| Annual return / max drawdown | −0.187744 | −0.159088 | −0.118401 | Redline |
+| PF (double costs) | 0.967710 (0.916020) | 0.965032 (0.926750) | 0.966387 (0.921298) | Redline |
+| Daily-equity Sharpe | −0.355397 | −0.254723 | −0.316899 | Redline |
+| Deflated Sharpe (N = 81) | 0.000794191 | 0.001937932 | 0.000511202 | Redline |
 | Longest drawdown recovery | 1,401 days | 996 days | 2,464 days | Redline; underwater at each end |
-| Mean net trade / $2.24 round-trip cost | −0.619407× (−$1.387473) | −0.876022× (−$1.962290) | −0.726637× (−$1.627666) | Redline |
-| Sample and regime coverage | 2,275 trades / 3.991868 years | 1,633 trades / 2.902181 years | 3,908 trades / 6.902264 years incl. 2020 and 2022; worst year −75.236624% | 达标 sample only, not Ace |
-| Annual stability | 1/4 profitable; 2 consecutive losses | 1/3 profitable; 2 consecutive losses | 2/7 profitable; 2 consecutive losses; −120.436652% summed without best year | Redline |
-| ±20% parameter plateau | 0/80 with PF ≥ 1.30; 0/80 with PF ≥ 1.40; PF range 0.951848–1.002434 | Not searched | IS-only evidence | Redline |
-| Untouched OOS retention | Reference | PF 99.858240% of IS; return retention undefined (IS is negative) | Same | Redline: OOS PF < 1 and return < 0 |
+| Mean net trade / $2.24 round-trip cost | −0.594486× (−$1.331648) | −0.876022× (−$1.962290) | −0.712129× (−$1.595169) | Redline |
+| Sample and regime coverage | 2,275 trades / 3.991868 years | 1,633 trades / 2.902181 years | 3,908 trades / 6.902264 years incl. 2020 and 2022; worst year −71.669709% | 达标 sample only, not Ace |
+| Annual stability | 1/4 profitable; 2 consecutive losses | 1/3 profitable; 2 consecutive losses | 2/7 profitable; 2 consecutive losses; −116.869737% summed without best year | Redline |
+| ±20% parameter plateau | 0/80 with PF ≥ 1.30; 0/80 with PF ≥ 1.40; PF range 0.953177–1.003859 | Not searched | IS-only evidence | Redline |
+| OOS retention (frozen split; bug-fix rerun) | Reference | PF 99.723253% of IS; return retention undefined (IS is negative) | Same | Redline: OOS PF < 1 and return < 0 |
 
-Net P&L after baseline costs: **−$3,156.50 IS, −$3,204.42 OOS, −$6,360.92 full**.
+Net P&L after baseline costs: **−$3,029.50 IS, −$3,204.42 OOS, −$6,233.92 full**.
 
 ## Python hard vetoes and independent replication
 
 | Gate | Result | Evidence |
 |---|---|---|
-| Double commission and slippage | **Fail** | Full PF 0.920684, net −$15,114.84. IS −$8,252.50; OOS −$6,862.34. |
-| Remove top 2% winners | **Fail** | 79 removed; full PF 0.763993, net −$43,800.46. IS: 46 removed, PF 0.772198, net −$21,401.96. OOS: 33 removed, PF 0.767556, net −$21,301.00. |
+| Double commission and slippage | **Fail** | Full PF 0.921298, net −$14,987.84. IS −$8,125.50; OOS −$6,862.34. |
+| Remove top 2% winners | **Fail** | 79 removed; full PF 0.764516, net −$43,673.46. IS: 46 removed, PF 0.773243, net −$21,274.96. OOS: 33 removed, PF 0.767556, net −$21,301.00. |
 | Denominator integrity | Pass | First Globex-session close of each year × $2 × 20%; each day's equity P&L divided by that year's B, with no compounding; see annual table. |
 | Fixed single contract | Pass | Arbiter produces flat or ±1; no overlap, sizing, contract-switch or overnight exposure; fill costs and daily dollars reconciled against ledger. |
 | Parameter plateau | **Fail** | 0% at both tier thresholds; no axial neighbor reached PF 1.30. |
-| Registered trials | Pass | 1 fixed center + 80 IS-only neighbors = 81 completed; no parameter changes after unlocking OOS. |
+| Registered trials | Pass | 1 fixed center + 80 IS-only neighbors = 81 completed; the bug-fix rerun added no configurations. |
 | Independent QC gate (not a Python gate) | Not run | Python vetoes stopped advancement; no trade or P&L replication claim. |
 
 | Year | B (USD) | Net return / B |
 |---|---:|---:|
-| 2020 | $3,560.50 | −75.236624% |
+| 2020 | $3,560.50 | −71.669709% |
 | 2021 | $5,075.50 | +3.534233% |
 | 2022 | $6,597.80 | −6.077480% |
 | 2023 | $4,377.00 | −5.851040% |
@@ -53,9 +53,9 @@ Net P&L after baseline costs: **−$3,156.50 IS, −$3,204.42 OOS, −$6,360.92 
 
 | Period | Max EOD-to-EOD drawdown | Max against prior EOD peak, intraday included | First touch/breach | Result |
 |---|---:|---:|---|---|
-| IS | $4,791.46 | $4,851.58 | 2020-03-23 | Fail |
+| IS | $4,664.46 | $4,724.58 | 2020-03-26 | Fail |
 | OOS | $6,775.76 | $6,904.38 | 2024-05-15 | Fail |
-| Full | $8,332.74 | $8,461.36 | 2020-03-23 | Fail |
+| Full | $8,205.74 | $8,334.36 | 2020-03-26 | Fail |
 
 Drawdown is measured over the full research path; a real evaluation account would stop at its first breach.
 
