@@ -22,8 +22,10 @@ def test_plateau_reports_center_and_neighbors_separately():
     assert not result["isolated"] and not result["no_axial_cliff"]
 
 
-@pytest.mark.parametrize("plateau_passes", [False, True])
-def test_certificate_gates_holdout_and_writes_once(tmp_path, monkeypatch, plateau_passes):
+@pytest.mark.parametrize("plateau_passes, oos_start", [
+    (False, "2024-01-02"), (True, "2024-01-02"), (True, "2025-01-02"), (True, None),
+])
+def test_certificate_gates_holdout_and_writes_once(tmp_path, monkeypatch, plateau_passes, oos_start):
     params = {**DualRegimeRTHStrategy.default_params, "max_risk_pct_b": 0.03}
     records = [{"trial": number} for number in range(1, 31)]
     records[24].update(parameters=params, costs=vars(Costs()))
@@ -34,7 +36,7 @@ def test_certificate_gates_holdout_and_writes_once(tmp_path, monkeypatch, platea
     output = tmp_path / "certificate.json"
     before = pd.DataFrame({"session": pd.to_datetime(["2020-01-02", "2023-12-29"]),
                            "close": 100.0, "symbol": "MNQ"})
-    after = pd.DataFrame({"session": pd.to_datetime(["2024-01-02", "2026-11-26"]),
+    after = pd.DataFrame({"session": pd.to_datetime([oos_start, "2026-11-26"] if oos_start else []),
                           "close": 100.0, "symbol": "MNQ"})
     before.index = pd.DatetimeIndex(before["session"], name="timestamp")
     after.index = pd.DatetimeIndex(after["session"], name="timestamp")
@@ -61,6 +63,11 @@ def test_certificate_gates_holdout_and_writes_once(tmp_path, monkeypatch, platea
     monkeypatch.setattr(certification, "_is_plateau", lambda *_: certification._plateau_summary(1.8, [
         {"pf": 1.8 if plateau_passes else 0.9, "changed": 1} for _ in range(26)
     ]))
+    if oos_start != "2024-01-02":
+        with pytest.raises(ValueError, match="first expected session"):
+            certification.certify(Path("bars"), Path("rolls"), ledger, output)
+        assert events == ["simulate IS", "open"]
+        return
     certification.certify(Path("bars"), Path("rolls"), ledger, output)
     artifact = json.loads(output.read_text())
     assert artifact["registered_trials"] == 56

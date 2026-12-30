@@ -19,6 +19,7 @@ from .strategies.dual_regime_rth import ENGINES, DualRegimeRTHStrategy
 
 FROZEN_TRIAL = 29
 OOS_START = date(2024, 1, 1)
+OOS_FIRST_SESSION = date(2024, 1, 2)
 OOS_END = date(2026, 11, 26)
 PLATEAU_AXES = ("max_risk_pct_b", "min_or_ratio", "breakout_stop_atr")
 
@@ -182,6 +183,8 @@ def certify(bars_path: Path, rolls_path: Path, ledger: Path, report_path: Path) 
         report["phase"] = "oos_started"
         _checkpoint(stream, report)
         oos_bars = load_rth_bars(bars_path, OOS_START, OOS_END)
+        if oos_bars.empty or oos_bars["session"].iloc[0].date() != OOS_FIRST_SESSION:
+            raise ValueError(f"OOS data must start on the first expected session ({OOS_FIRST_SESSION})")
         if oos_bars["session"].iloc[-1].date() != OOS_END:
             raise ValueError("OOS data do not extend to the specified end date")
         calendar = load_blackouts(rolls_path, OOS_END)
