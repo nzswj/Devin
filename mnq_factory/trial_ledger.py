@@ -29,13 +29,22 @@ class TrialLedger:
         return waves
 
     def record_wave(self, wave_id: str, strategy: str, trials: int, notes: str = "") -> dict:
+        return self._record(wave_id, strategy, trials, notes)
+
+    def seed_if_empty(self, wave_id: str, strategy: str, trials: int, notes: str = "") -> None:
+        self._record(wave_id, strategy, trials, notes, empty_only=True)
+
+    def _record(self, wave_id, strategy, trials, notes, *, empty_only=False):
         if type(trials) is not int or trials < 1:
             raise ValueError("trials must be a positive integer")
         entry = {"wave_id": wave_id, "strategy": strategy, "trials": trials, "notes": notes}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.with_name(self.path.name + ".lock").open("a+b") as lock:
             flock(lock, LOCK_EX)
-            waves = [*self._read(), entry]
+            waves = self._read()
+            if empty_only and waves:
+                return
+            waves.append(entry)
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as output:
                 temporary = Path(output.name)
                 try:
@@ -48,6 +57,9 @@ class TrialLedger:
                 finally:
                     temporary.unlink(missing_ok=True)
         return entry
+
+    def wave_trials(self, wave_id: str) -> int:
+        return sum(wave["trials"] for wave in self._read() if wave.get("wave_id") == wave_id)
 
     @property
     def total_trials(self) -> int:
