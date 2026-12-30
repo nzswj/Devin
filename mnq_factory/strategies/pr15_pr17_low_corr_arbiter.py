@@ -1,7 +1,7 @@
 """Combine the PR #15 compression/pullback and PR #17 RTH momentum signals."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, time
 import math
 from typing import ClassVar
@@ -10,9 +10,10 @@ import numpy as np
 import pandas as pd
 
 from ..arbiter import ArbiterConfig, EngineOrders, EngineSpec, RollBlackoutCalendar, SingleSlotArbiter
-from ..backtest import TICK_SIZE, BacktestResult, Costs, backtest_magnified
-from ..data import contract_switches, validate_bars
+from ..backtest import MULTIPLIER, TICK_SIZE, BacktestResult, Costs, backtest_magnified
+from ..data import contract_switches, session_dates, validate_bars
 from ..intraday import EXCHANGE_TZ, aggregate_minutes, dual_price_bars
+from ..metrics import yearly_capital
 from ..stops import StagedStopConfig
 from .vol_channel_breakout import _is_early_close
 
@@ -55,6 +56,7 @@ class Pr15Pr17LowCorrArbiter1m:
     vol_min: float = 0.00035
     vol_max: float = 0.00450
     momentum_first: bool = False
+    max_stop_pct_of_b: float | None = None
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 1 for value in (
@@ -70,6 +72,10 @@ class Pr15Pr17LowCorrArbiter1m:
             raise ValueError("expected 0 <= vol_min < vol_max")
         if type(self.momentum_first) is not bool:
             raise ValueError("momentum_first must be boolean")
+        if self.max_stop_pct_of_b is not None and (
+            not math.isfinite(self.max_stop_pct_of_b) or self.max_stop_pct_of_b <= 0
+        ):
+            raise ValueError("max_stop_pct_of_b must be finite and positive")
 
     def run(
         self, bars_1m: pd.DataFrame, roll_sessions: Iterable[date], costs: Costs = Costs(),
@@ -79,6 +85,19 @@ class Pr15Pr17LowCorrArbiter1m:
         return self.replay(bars_1m, signal_bars, orders, atr, roll_sessions, costs)
 
     def replay(self, bars_1m, signal_bars, orders, atr, roll_sessions, costs=Costs()) -> BacktestResult:
+        if self.max_stop_pct_of_b is not None:
+            # Entry requests can only fill in the same session as their decision bar.
+            benchmark = pd.Series(session_dates(signal_bars).year.map(yearly_capital(bars_1m)),
+                                  index=signal_bars.index, dtype=float)
+            if not (np.isfinite(benchmark) & benchmark.gt(0)).all():
+                raise ValueError("annual B must be finite and positive for every signal session")
+            limit = self.max_stop_pct_of_b * benchmark
+            orders = {
+                name: replace(order, entries=order.entries.mask(
+                    np.isfinite(order.risk_points) & (order.risk_points * MULTIPLIER).gt(limit), 0,
+                ))
+                for name, order in orders.items()
+            }
         engine_order = (MOMENTUM, BREAKOUT, PULLBACK) if self.momentum_first else (BREAKOUT, PULLBACK, MOMENTUM)
         arbiter = SingleSlotArbiter(
             tuple(EngineSpec(name, priority, 1, GROUP, "pr15" if name != MOMENTUM else None)
