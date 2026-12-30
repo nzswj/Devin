@@ -289,3 +289,21 @@ def test_wave19_seals_four_registered_trials_and_only_certifies_the_best_pass(tm
     assert ("No Wave 19 OOS evaluation" in report.read_text()) is not passes
     with pytest.raises(ValueError, match="must not be replayed"):
         wave19.run(tmp_path, report, ledger)
+
+
+def test_wave19_cli_keeps_generated_report_separate_from_published_scorecard(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    published = tmp_path / "published.md"
+    published.write_text("baseline audit and reproduction instructions")
+    monkeypatch.setattr(wave19, "PUBLISHED_REPORT", published)
+    monkeypatch.setattr(wave19, "run", lambda root, report, ledger: report.write_text("certification"))
+    argv = ["wave19", "--data", str(data)]
+    monkeypatch.setattr(wave19.sys, "argv", argv)
+    wave19.main()
+    assert (tmp_path / "wave19_certification.md").read_text() == "certification"
+
+    monkeypatch.setattr(wave19.sys, "argv", [*argv, "--report", str(published)])
+    with pytest.raises(SystemExit, match="2"):
+        wave19.main()
+    assert "cannot overwrite the published scorecard" in capsys.readouterr().err
+    assert published.read_text() == "baseline audit and reproduction instructions"

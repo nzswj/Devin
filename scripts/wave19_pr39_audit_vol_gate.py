@@ -23,7 +23,7 @@ from scripts import wave13_three_engine_arbiter as wave13
 WAVE = "wave19-pr39-audit-vol-gate"
 PLATEAU_WAVE = f"{WAVE}-plateau"
 PRIOR_M, N_WAVE, LOCKED_M = 323, 4, 327
-REPORT = Path(__file__).resolve().parents[1] / "docs" / "wave19_pr39_audit_vol_gate_scorecard.md"
+PUBLISHED_REPORT = Path(__file__).resolve().parents[1] / "docs" / "wave19_pr39_audit_vol_gate_scorecard.md"
 LEDGER = wave13.LEDGER
 COSTS, IS, OOS = wave13.COSTS, wave13.IS, wave13.OOS
 TRIALS = (
@@ -325,16 +325,19 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=wave13.DATA)
     parser.add_argument("--trial-ledger", type=Path, default=LEDGER)
-    parser.add_argument("--report", type=Path)
+    parser.add_argument("--report", type=Path, help="output path (default: wave19_certification.md next to the data directory)")
     parser.add_argument("--audit-baseline", action="store_true",
                         help="audit only the original PR #39 baseline; requires a separate --report path")
     args = parser.parse_args()
+    if args.audit_baseline and args.report is None:
+        parser.error("--audit-baseline requires its own --report path")
+    report = args.report or args.data.parent / "wave19_certification.md"
+    if report.resolve() == PUBLISHED_REPORT.resolve():
+        parser.error("--report cannot overwrite the published scorecard")
     if args.audit_baseline:
-        if args.report is None or args.report.resolve() == REPORT.resolve():
-            parser.error("--audit-baseline requires its own --report path")
-        audit_baseline(args.data, args.report)
+        audit_baseline(args.data, report)
     else:
-        run(args.data, args.report or REPORT, TrialLedger(args.trial_ledger))
+        run(args.data, report, TrialLedger(args.trial_ledger))
 
 
 if __name__ == "__main__":
