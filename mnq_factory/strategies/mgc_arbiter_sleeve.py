@@ -17,71 +17,113 @@ from ..arbiter import ArbiterConfig, EngineSpec, RollBlackoutCalendar, SingleSlo
 from ..backtest import Costs
 from ..contracts import MGC
 from ..data import session_dates, validate_bars
-from ..stops import StagedStopConfig, StagedStopManager
+from ..stops import StagedStopManager
 from ..strategy import Strategy, register_strategy
-from .mgc_trend_breakout import compute_atr, run_breakout_signals
+from .mgc_trend_breakout import build_stop_config, compute_atr, compute_breakout_setups
 
 
-def _run_pullback_signals(bars: pd.DataFrame, params: Mapping[str, int | float]) -> pd.Series:
-    fast_ema = int(params["pullback_fast_ema"])
-    trend_ema = int(params["trend_ema"])
-    atr_window = int(params["atr_window"])
-    stop_atr_mult = float(params["stop_atr_mult"])
-    trail_atr_mult = float(params["trail_atr_mult"])
-    ibs_max = float(params["pullback_ibs_max"])
-    max_hold = int(params["pullback_max_hold"])
+class _BreakoutEngine:
+    def __init__(
+        self,
+        bars: pd.DataFrame,
+        atr: pd.Series,
+        enter_long: pd.Series,
+        enter_short: pd.Series,
+        stop_atr_mult: float,
+        params: Mapping[str, int | float],
+    ) -> None:
+        self._high = bars["high"].to_numpy(dtype=float)
+        self._low = bars["low"].to_numpy(dtype=float)
+        self._close = bars["close"].to_numpy(dtype=float)
+        self._atr = atr.to_numpy(dtype=float)
+        self._enter_long = enter_long.to_numpy(dtype=bool)
+        self._enter_short = enter_short.to_numpy(dtype=bool)
+        self._stop_atr_mult = stop_atr_mult
+        self._manager = StagedStopManager(build_stop_config(params))
 
-    if fast_ema < 1 or max_hold < 1:
-        raise ValueError("pullback_fast_ema and pullback_max_hold must be positive integers")
-    if not math.isfinite(ibs_max) or not 0 < ibs_max <= 1:
-        raise ValueError("pullback_ibs_max must be in (0, 1]")
+    def on_fill(self, index: int, side: int, open_price: float) -> None:
+        distance = self._stop_atr_mult * float(self._atr[index - 1])
+        self._manager.open_position(side, open_price, open_price - side * distance)
 
-    close = bars["close"].astype(float)
-    high = bars["high"].astype(float)
-    low = bars["low"].astype(float)
-    opening = bars["open"].astype(float)
+    def on_close(self, index: int) -> None:
+        self._manager.reset()
 
-    atr = compute_atr(bars, atr_window)
-    ef = close.ewm(span=fast_ema, min_periods=fast_ema, adjust=False).mean()
-    es = close.ewm(span=trend_ema, min_periods=trend_ema, adjust=False).mean()
-    bar_range = (high - low).replace(0.0, np.nan)
-    ibs = (close - low) / bar_range
-    long_entry = (close > es) & (close < ef) & (ibs < ibs_max)
+    def on_bar(self, index: int, is_owner: bool, side: int) -> int:
+        atr_val = float(self._atr[index])
+        if is_owner:
+            res = self._manager.on_bar(
+                float(self._high[index]),
+                float(self._low[index]),
+                float(self._close[index]),
+                atr=atr_val,
+            )
+            return 0 if res.stopped else side
+        if math.isfinite(atr_val) and atr_val > 0 and (self._enter_long[index] or self._enter_short[index]):
+            return 1 if self._enter_long[index] else -1
+        return 0
 
-    manager = StagedStopManager(
-        StagedStopConfig(
-            stage1_trigger_r=float(params["stage1_trigger_r"]),
-            stage1_lock_r=float(params["stage1_lock_r"]),
-            stage2_trigger_r=float(params["stage2_trigger_r"]),
-            stage2_lock_r=float(params["stage2_lock_r"]),
-            atr_trail_mult=trail_atr_mult,
-            atr_trail_activate_r=float(params["stage1_trigger_r"]),
-        )
-    )
 
-    position = 0
-    pending_distance: float | None = None
-    held = 0
-    targets: list[int] = []
-    for open_px, high_px, low_px, close_px, atr_val, enter_long, ef_val in zip(
-        opening, high, low, close, atr, long_entry, ef
-    ):
-        if position:
-            if pending_distance is not None:
-                manager.open_position(position, open_px, open_px - position * pending_distance)
-                pending_distance = None
-                held = 0
-            held += 1
-            res = manager.on_bar(high_px, low_px, close_px, atr=atr_val)
-            if res.stopped or close_px > ef_val or held >= max_hold:
-                manager.reset()
-                position = 0
-        elif pd.notna(atr_val) and atr_val > 0 and enter_long:
-            position = 1
-            pending_distance = stop_atr_mult * atr_val
-        targets.append(position)
+class _PullbackEngine:
+    def __init__(self, bars: pd.DataFrame, params: Mapping[str, int | float]) -> None:
+        fast_ema = int(params["pullback_fast_ema"])
+        trend_ema = int(params["trend_ema"])
+        atr_window = int(params["atr_window"])
+        stop_atr_mult = float(params["stop_atr_mult"])
+        ibs_max = float(params["pullback_ibs_max"])
+        max_hold = int(params["pullback_max_hold"])
 
-    return pd.Series(targets, index=bars.index, dtype=int)
+        if fast_ema < 1 or max_hold < 1:
+            raise ValueError("pullback_fast_ema and pullback_max_hold must be positive integers")
+        if not math.isfinite(ibs_max) or not 0 < ibs_max <= 1:
+            raise ValueError("pullback_ibs_max must be in (0, 1]")
+
+        close = bars["close"].astype(float)
+        high = bars["high"].astype(float)
+        low = bars["low"].astype(float)
+
+        atr = compute_atr(bars, atr_window)
+        ef = close.ewm(span=fast_ema, min_periods=fast_ema, adjust=False).mean()
+        es = close.ewm(span=trend_ema, min_periods=trend_ema, adjust=False).mean()
+        bar_range = (high - low).replace(0.0, np.nan)
+        ibs = (close - low) / bar_range
+        long_entry = (close > es) & (close < ef) & (ibs < ibs_max)
+
+        self._high = high.to_numpy(dtype=float)
+        self._low = low.to_numpy(dtype=float)
+        self._close = close.to_numpy(dtype=float)
+        self._atr = atr.to_numpy(dtype=float)
+        self._ef = ef.to_numpy(dtype=float)
+        self._enter_long = long_entry.to_numpy(dtype=bool)
+        self._stop_atr_mult = stop_atr_mult
+        self._max_hold = max_hold
+        self._held = 0
+        self._manager = StagedStopManager(build_stop_config(params))
+
+    def on_fill(self, index: int, side: int, open_price: float) -> None:
+        distance = self._stop_atr_mult * float(self._atr[index - 1])
+        self._manager.open_position(side, open_price, open_price - side * distance)
+        self._held = 0
+
+    def on_close(self, index: int) -> None:
+        self._manager.reset()
+        self._held = 0
+
+    def on_bar(self, index: int, is_owner: bool, side: int) -> int:
+        atr_val = float(self._atr[index])
+        if is_owner:
+            self._held += 1
+            res = self._manager.on_bar(
+                float(self._high[index]),
+                float(self._low[index]),
+                float(self._close[index]),
+                atr=atr_val,
+            )
+            if res.stopped or float(self._close[index]) > float(self._ef[index]) or self._held >= self._max_hold:
+                return 0
+            return side
+        if math.isfinite(atr_val) and atr_val > 0 and self._enter_long[index]:
+            return 1
+        return 0
 
 
 @register_strategy
@@ -119,8 +161,9 @@ class MGCArbiterSleeve(Strategy):
         if max_daily_losses < 1:
             raise ValueError("max_daily_losses must be a positive integer")
 
-        breakout_sig = run_breakout_signals(bars, params)
-        pullback_sig = _run_pullback_signals(bars, params)
+        atr, long_entry, short_entry, stop_atr_mult = compute_breakout_setups(bars, params)
+        breakout_engine = _BreakoutEngine(bars, atr, long_entry, short_entry, stop_atr_mult, params)
+        pullback_engine = _PullbackEngine(bars, params)
 
         sessions = session_dates(bars)
         blackout = (
@@ -140,6 +183,6 @@ class MGCArbiterSleeve(Strategy):
                 costs=Costs.for_contract(MGC),
             ),
         )
-        return arbiter.arbitrate(
-            bars, {"breakout": breakout_sig, "pullback": pullback_sig}
+        return arbiter.arbitrate_stateful(
+            bars, {"breakout": breakout_engine, "pullback": pullback_engine}
         ).signals

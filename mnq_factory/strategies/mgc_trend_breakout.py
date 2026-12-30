@@ -66,12 +66,26 @@ def _positive_float(params: Mapping[str, int | float], key: str) -> float:
     return float(value)
 
 
-def run_breakout_signals(bars: pd.DataFrame, params: Mapping[str, int | float]) -> pd.Series:
+def build_stop_config(params: Mapping[str, int | float]) -> StagedStopConfig:
+    trail_atr_mult = _positive_float(params, "trail_atr_mult")
+    return StagedStopConfig(
+        stage1_trigger_r=float(params["stage1_trigger_r"]),
+        stage1_lock_r=float(params["stage1_lock_r"]),
+        stage2_trigger_r=float(params["stage2_trigger_r"]),
+        stage2_lock_r=float(params["stage2_lock_r"]),
+        atr_trail_mult=trail_atr_mult,
+        atr_trail_activate_r=float(params["stage1_trigger_r"]),
+    )
+
+
+def compute_breakout_setups(
+    bars: pd.DataFrame, params: Mapping[str, int | float]
+) -> tuple[pd.Series, pd.Series, pd.Series, float]:
     breakout = _positive_int(params, "breakout")
     trend_ema = _positive_int(params, "trend_ema")
     atr_window = _positive_int(params, "atr_window")
     stop_atr_mult = _positive_float(params, "stop_atr_mult")
-    trail_atr_mult = _positive_float(params, "trail_atr_mult")
+    _positive_float(params, "trail_atr_mult")
     adx_min = float(params["adx_min"])
     max_atr_pct = float(params["max_atr_pct"])
     allow_short = params["allow_short"]
@@ -85,7 +99,6 @@ def run_breakout_signals(bars: pd.DataFrame, params: Mapping[str, int | float]) 
     close = bars["close"].astype(float)
     high = bars["high"].astype(float)
     low = bars["low"].astype(float)
-    opening = bars["open"].astype(float)
 
     atr = compute_atr(bars, atr_window)
     ema = close.ewm(span=trend_ema, min_periods=trend_ema, adjust=False).mean()
@@ -103,16 +116,17 @@ def run_breakout_signals(bars: pd.DataFrame, params: Mapping[str, int | float]) 
         long_entry &= vol_ok
         short_entry &= vol_ok
 
-    manager = StagedStopManager(
-        StagedStopConfig(
-            stage1_trigger_r=float(params["stage1_trigger_r"]),
-            stage1_lock_r=float(params["stage1_lock_r"]),
-            stage2_trigger_r=float(params["stage2_trigger_r"]),
-            stage2_lock_r=float(params["stage2_lock_r"]),
-            atr_trail_mult=trail_atr_mult,
-            atr_trail_activate_r=float(params["stage1_trigger_r"]),
-        )
-    )
+    return atr, long_entry, short_entry, stop_atr_mult
+
+
+def run_breakout_signals(bars: pd.DataFrame, params: Mapping[str, int | float]) -> pd.Series:
+    atr, long_entry, short_entry, stop_atr_mult = compute_breakout_setups(bars, params)
+    close = bars["close"].astype(float)
+    high = bars["high"].astype(float)
+    low = bars["low"].astype(float)
+    opening = bars["open"].astype(float)
+
+    manager = StagedStopManager(build_stop_config(params))
 
     position = 0
     pending_distance: float | None = None

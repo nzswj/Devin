@@ -176,3 +176,51 @@ def test_mgc_strategies_registered_causal_and_scoreable(tmp_path, monkeypatch):
     payload = pd.read_json(out_json, typ="series")
     assert payload["contract"] == "MGC"
     assert payload["costs"]["commission_per_side"] == 0.85
+
+
+def test_stateful_arbitration_drops_blocked_entries_and_anchors_actual_fills():
+    from mnq_factory.strategies.mgc_arbiter_sleeve import _BreakoutEngine
+
+    idx = pd.date_range("2024-01-02", periods=6, freq="B")
+    bars = pd.DataFrame(
+        {
+            "open": [2000.0, 2005.0, 2010.0, 2015.0, 2020.0, 2025.0],
+            "high": [2006.0, 2011.0, 2016.0, 2021.0, 2026.0, 2030.0],
+            "low": [1999.0, 2004.0, 2009.0, 2014.0, 2019.0, 2024.0],
+            "close": [2005.0, 2010.0, 2015.0, 2020.0, 2025.0, 2029.0],
+        },
+        index=idx,
+    )
+    atr = pd.Series([10.0] * 6, index=idx)
+    # Setup ONLY on bar 1 (which is blocked by blackout on bar 2 fill day)
+    enter_long = pd.Series([False, True, False, False, False, False], index=idx)
+    enter_short = pd.Series([False] * 6, index=idx)
+    params = {
+        "stop_atr_mult": 1.5,
+        "trail_atr_mult": 2.5,
+        "stage1_trigger_r": 1.0,
+        "stage1_lock_r": 0.0,
+        "stage2_trigger_r": 2.0,
+        "stage2_lock_r": 1.0,
+    }
+    engine = _BreakoutEngine(bars, atr, enter_long, enter_short, 1.5, params)
+    arbiter = SingleSlotArbiter(
+        [EngineSpec("breakout", priority=1)],
+        ArbiterConfig(
+            blackout_calendar=RollBlackoutCalendar([idx[2]]),
+            flatten_on_blackout=True,
+            costs=Costs.for_contract(MGC),
+        ),
+    )
+    result = arbiter.arbitrate_stateful(bars, {"breakout": engine})
+    # Blocked bar-1 setup must NOT turn into a stale entry on bar 3+
+    assert (result.signals == 0).all()
+
+    # Now allow a fresh setup on bar 3 (fills at bar 4 open = 2020.0) with a stop
+    # anchored at 2020.0 - 1.5 * 10.0 = 2005.0 (not bar 2 open 2010.0 - 15.0 = 1995.0).
+    bars2 = bars.copy()
+    bars2.loc[idx[4], "low"] = 2004.0  # breaches 2005.0 stop (would NOT breach 1995.0)
+    enter_long2 = pd.Series([False, True, False, True, False, False], index=idx)
+    engine2 = _BreakoutEngine(bars2, atr, enter_long2, enter_short, 1.5, params)
+    result2 = arbiter.arbitrate_stateful(bars2, {"breakout": engine2})
+    assert list(result2.signals) == [0, 0, 0, 1, 0, 0]

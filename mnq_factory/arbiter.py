@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 import math
 from numbers import Integral
+from typing import Protocol
 
 import pandas as pd
 
@@ -146,6 +147,28 @@ class ArbiterResult:
     halted_groups: set[tuple[pd.Timestamp, str]]
 
 
+class StatefulEngine(Protocol):
+    """Per-bar engine callback driven by SingleSlotArbiter on actual fills and exits."""
+
+    def on_fill(self, index: int, side: int, open_price: float) -> None: ...
+    def on_close(self, index: int) -> None: ...
+    def on_bar(self, index: int, is_owner: bool, side: int) -> int: ...
+
+
+class _SeriesEngine:
+    def __init__(self, values) -> None:
+        self._values = values
+
+    def on_fill(self, index: int, side: int, open_price: float) -> None:
+        return None
+
+    def on_close(self, index: int) -> None:
+        return None
+
+    def on_bar(self, index: int, is_owner: bool, side: int) -> int:
+        return int(self._values[index])
+
+
 class SingleSlotArbiter:
     """Choose close-of-bar targets for a single contract, filled at the next open."""
 
@@ -166,11 +189,22 @@ class SingleSlotArbiter:
         validate_bars(bars)
         if engine_signals.keys() != self._names:
             raise ValueError("provide signals for exactly the registered engine names")
+        handlers: dict[str, StatefulEngine] = {}
         for name, signals in engine_signals.items():
             if not isinstance(signals, pd.Series) or not signals.index.equals(bars.index):
                 raise ValueError(f"signals for {name!r} must be a Series aligned to the bars")
             if not signals.isin((-1, 0, 1)).all():
                 raise ValueError(f"signals for {name!r} must be -1, 0, or 1")
+            handlers[name] = _SeriesEngine(signals.to_numpy(dtype=int))
+        return self.arbitrate_stateful(bars, handlers)
+
+    def arbitrate_stateful(
+        self, bars: pd.DataFrame, handlers: Mapping[str, StatefulEngine]
+    ) -> ArbiterResult:
+        """Run single-slot arbitration notifying stateful engines only on real fills and closes."""
+        validate_bars(bars)
+        if handlers.keys() != self._names:
+            raise ValueError("provide handlers for exactly the registered engine names")
 
         config = self._config
         count_limits = config.group_max_daily_losses or {}
@@ -206,7 +240,6 @@ class SingleSlotArbiter:
         sessions = session_dates(bars)
         calendar = config.blackout_calendar
         blackout_days = {day for day in sessions.unique() if calendar and calendar.is_blackout(day)}
-        requests = {name: series.to_numpy(dtype=int) for name, series in engine_signals.items()}
         targets: list[int] = []
         owners: list[str | None] = []
         owner = pending_owner = None
@@ -216,30 +249,37 @@ class SingleSlotArbiter:
         for i, (day, opening, closing) in enumerate(zip(sessions, bars["open"], bars["close"])):
             if owner is not None and not target:
                 record_close(owner, day, side * (opening - entry_price) * multiplier - roundtrip_cost)
+                handlers[owner.name].on_close(i)
                 owner = None
             elif pending_owner is not None and not side:
                 owner = pending_owner
-                entry_price = opening
+                entry_price = float(opening)
                 trades[day, owner.name] += 1
+                handlers[owner.name].on_fill(i, target, entry_price)
             side = target
 
             fill_day = sessions[i + 1] if i < last else day
             blackout = day in blackout_days or fill_day in blackout_days
             target, pending_owner = 0, None
             if owner is not None:
-                if requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
+                request = int(handlers[owner.name].on_bar(i, True, side))
+                if request not in (-1, 0, 1):
+                    raise ValueError(f"signal for {owner.name!r} must be -1, 0, or 1")
+                if request == side and not (blackout and config.flatten_on_blackout):
                     target, pending_owner = side, owner
             elif not blackout:
                 for engine in self._engines:
-                    request = requests[engine.name][i]
                     cap = engine.max_trades_per_day
                     if (
-                        request
-                        and (cap is None or trades[fill_day, engine.name] < cap)
+                        (cap is None or trades[fill_day, engine.name] < cap)
                         and (fill_day, engine.group) not in halted
                     ):
-                        target, pending_owner = int(request), engine
-                        break
+                        request = int(handlers[engine.name].on_bar(i, False, 0))
+                        if request not in (-1, 0, 1):
+                            raise ValueError(f"signal for {engine.name!r} must be -1, 0, or 1")
+                        if request:
+                            target, pending_owner = request, engine
+                            break
 
             targets.append(target)
             owners.append(pending_owner.name if pending_owner is not None else None)
