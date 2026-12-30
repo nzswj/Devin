@@ -143,8 +143,9 @@ class Pr15Pr17LowCorrArbiter1m:
         decision = decision.where(eligible, 0)
 
         def order(entries, distance, *, exits=None, conditional_exit=None):
+            risk = ((distance / TICK_SIZE).round() * TICK_SIZE).clip(lower=TICK_SIZE)
             return EngineOrders(
-                entries.astype(int), distance.clip(lower=TICK_SIZE).where(entries.ne(0)), None,
+                entries.astype(int), risk.where(entries.ne(0)), None,
                 exits, conditional_exit,
             )
 

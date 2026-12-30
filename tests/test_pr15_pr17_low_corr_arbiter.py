@@ -172,6 +172,25 @@ def test_vol_band_and_orders_are_prefix_invariant_across_future_roll():
     pd.testing.assert_series_equal(expected_atr, actual_atr.loc[prefix.index], check_exact=True)
 
 
+def test_atr_stop_distances_snap_to_nearest_mnq_tick_with_a_one_tick_minimum(monkeypatch):
+    day = "2020-01-02"
+    bars = aggregate_minutes(minutes(day), "15m")
+    proposals = [stamp(day, clock) for clock in ("13:00", "13:15", "13:30")]
+
+    def momentum(self, adjusted, raw, minute, short_days):
+        decisions = pd.Series(0, index=raw.index)
+        risk = pd.Series(np.nan, index=raw.index)
+        decisions.loc[proposals] = [1, -1, 1]
+        risk.loc[proposals] = [0.05, 1.37, 1.39]
+        return decisions, risk
+
+    monkeypatch.setattr(Pr15Pr17LowCorrArbiter1m, "_momentum", momentum)
+    orders, _ = Pr15Pr17LowCorrArbiter1m(vol_max=0.01).orders(bars)
+    risk = orders[MOMENTUM].risk_points
+    assert risk.dropna().tolist() == [0.25, 1.25, 1.50]
+    assert (risk.dropna() % 0.25 == 0).all()
+
+
 def test_no_rth_orders_and_input_validation():
     raw = minutes("2020-01-02", start="01:00", end="08:00")
     config = Pr15Pr17LowCorrArbiter1m()
