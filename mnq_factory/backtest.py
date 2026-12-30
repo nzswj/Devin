@@ -197,8 +197,8 @@ def backtest_magnified(
         if "session" not in bars:
             raise ValueError("magnified execution requires Globex session bars")
         index, timeframe = bars.index, bars.attrs.get("timeframe")
-        if timeframe is not None and timeframe not in ("5m", "15m", "30m"):
-            raise ValueError("signal timeframe must be 5m, 15m or 30m")
+        if timeframe is not None and timeframe not in ("5m", "15m", "30m", "60m"):
+            raise ValueError("signal timeframe must be 5m, 15m, 30m or 60m")
         signal_sessions = session_dates(bars)
         bucket = index.searchsorted(minute_index, side="right") - 1
         matched = (bucket >= 0) & (signal_sessions.take(bucket) == sessions)
