@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import time
 import math
 from typing import TYPE_CHECKING
@@ -74,6 +74,9 @@ class _MagnifiedEntries:
     entry_allowed: np.ndarray
     new_session: np.ndarray
     stop_managers: Mapping[str, StagedStopManager]
+    counter_trend_side: np.ndarray | None
+    counter_trend_stops: Mapping[str, StagedStopManager]
+    counter_trend_scale: float
 
 
 @dataclass(frozen=True)
@@ -169,6 +172,9 @@ def backtest_magnified(
     engine_atrs: Mapping[str, pd.Series] | None = None,
     session_risk_limits: Mapping[pd.Timestamp, SessionRiskLimits] | None = None,
     dd_throttle_pct: float | None = None,
+    counter_trend_side: pd.Series | None = None,
+    counter_trend_scale: float = 1.0,
+    counter_trend_be_r: float = 0.75,
 ) -> BacktestResult:
     """Replay raw 1m bars; signal bars use opening timestamps like fetch_intraday.
 
@@ -181,6 +187,8 @@ def backtest_magnified(
     Brackets are set from the actual fill. Entry and flatten deadlines are
     independent ET times; owner exit requests execute at the next bucket open.
     Engines may use their own native bucket clock and ATR in the same replay.
+    Counter-trend sides are indexed by execution session and affect only
+    the selected fill's staged stop, not eligibility or its profit target.
     """
     validate_bars(bars_1m)
     minute_index = bars_1m.index
@@ -309,10 +317,24 @@ def backtest_magnified(
                 exit_flags(order.exit_if_unprofitable, f"{name} exit_if_unprofitable", index),
                 rows, closes, window, expanded_atrs[atr_key],
             )
+        managers = {name: stop_configs.get(name, staged_stop_config) for name in requests}
+        counter_stops = {}
+        counter_sides = None
+        if counter_trend_side is not None:
+            if not counter_trend_side.index.is_unique or not counter_trend_side.isin((-1, 0, 1)).all():
+                raise ValueError("counter_trend_side must map unique sessions to -1, 0 or 1")
+            if not 0 < counter_trend_scale <= 1:
+                raise ValueError("counter_trend_scale must be in (0, 1]")
+            counter_sides = counter_trend_side.reindex(sessions, fill_value=0).to_numpy(dtype=int)
+            counter_stops = {
+                name: StagedStopManager(replace(config, stage1_trigger_r=counter_trend_be_r, stage1_lock_r=0.0))
+                for name, config in managers.items()
+            }
         entries = _MagnifiedEntries(
             state, sessions, requests, decision_ready,
             clock >= seconds(flatten_at), allowed, np.r_[False, sessions[1:] != sessions[:-1]],
-            {name: StagedStopManager(stop_configs.get(name, staged_stop_config)) for name in requests},
+            {name: StagedStopManager(config) for name, config in managers.items()},
+            counter_sides, counter_stops, counter_trend_scale,
         )
         if session_risk_limits is not None:
             replay_risk = _ReplayRisk(session_risk_limits, dd_throttle_pct)
@@ -320,7 +342,8 @@ def backtest_magnified(
             raise ValueError("drawdown throttling requires session risk limits")
     else:
         if any(item is not None for item in (engine_orders, flatten_at, engine_stop_configs, no_new_entry_after,
-                                             engine_signal_bars, engine_atrs, session_risk_limits, dd_throttle_pct)):
+                                             engine_signal_bars, engine_atrs, session_risk_limits, dd_throttle_pct,
+                                             counter_trend_side)):
             raise ValueError("engine orders, entry/flatten times and engine stop configs require an arbiter")
         shifted = _position_targets(signals, signal_index)
         targets[first_minute] = shifted[bucket[first_minute]]
@@ -412,9 +435,13 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None, repl
                 if entries is not None:
                     order = entries.requests[owner.name]
                     risk = order.risk[order.decision_rows[i]]
-                    manager = entries.stop_managers[owner.name]
-                    manager.open_position(side, opening, opening - side * risk)
                     bracket_target = np.nan if order.reward_r is None else opening + side * risk * order.reward_r
+                    if entries.counter_trend_side is not None and entries.counter_trend_side[i] == side:
+                        manager = entries.counter_trend_stops[owner.name]
+                        risk *= entries.counter_trend_scale
+                    else:
+                        manager = entries.stop_managers[owner.name]
+                    manager.open_position(side, opening, opening - side * risk)
                     entries.state.record_fill(owner, session)
                 elif manager is not None:
                     manager.open_position(side, opening, initial[i])

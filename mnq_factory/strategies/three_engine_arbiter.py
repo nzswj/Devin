@@ -10,7 +10,7 @@ import pandas as pd
 
 from ..arbiter import ArbiterConfig, EngineOrders, EngineSpec, RollBlackoutCalendar, SingleSlotArbiter
 from ..backtest import BacktestResult, Costs, SessionRiskLimits, backtest_magnified
-from ..data import session_dates
+from ..data import contract_switches, session_dates
 from ..intraday import EXCHANGE_TZ, aggregate_minutes, dual_price_bars
 from ..metrics import yearly_capital
 from ..stops import StagedStopConfig
@@ -25,14 +25,34 @@ from .vol_channel_breakout import _is_early_close
 FAMILIES = {"PR #15": (BREAKOUT, PULLBACK), "PR #17": (MOMENTUM,), "PR #36": (OPENING,)}
 
 
+def _rth_mask(bars: pd.DataFrame, days: pd.DatetimeIndex) -> np.ndarray:
+    clock = bars.index.tz_convert(EXCHANGE_TZ)
+    minute = clock.hour * 60 + clock.minute
+    early = {day for day in days.unique() if _is_early_close(day.date())}
+    return (minute >= 570) & (minute < np.where(days.isin(early), 780, 960))
+
+
+def prior_day_ema_gap(bars_5m: pd.DataFrame, period: int) -> pd.Series:
+    """Return the prior RTH close minus its EMA on a causal roll-adjusted basis."""
+    if type(period) is not int or period < 2:
+        raise ValueError("daily_ema_period must be an integer ≥2")
+    days = session_dates(bars_5m)
+    rth = _rth_mask(bars_5m, days)
+    close = bars_5m["close"]
+    switches = contract_switches(bars_5m)
+    if switches is not None:
+        gaps = (bars_5m["open"] - close.shift()).where(switches, 0.0)
+        close = close - gaps.cumsum()
+    daily = close.loc[rth].groupby(days[rth]).last()
+    ema = daily.ewm(span=period, min_periods=period, adjust=False).mean()
+    return (daily - ema).reindex(days.unique()).shift()
+
+
 def prior_day_regimes(bars_5m: pd.DataFrame) -> pd.DataFrame:
     """Compute prior-closed-session 20d RTH efficiency and realized volatility."""
     adjusted, raw = dual_price_bars(bars_5m)
     days = session_dates(raw)
-    clock = raw.index.tz_convert(EXCHANGE_TZ)
-    minute = clock.hour * 60 + clock.minute
-    early = {day for day in days.unique() if _is_early_close(day.date())}
-    rth = (minute >= 570) & (minute < np.where(days.isin(early), 780, 960))
+    rth = _rth_mask(raw, days)
     close = adjusted["close"].loc[rth].groupby(days[rth]).last()
     raw_close = raw["close"].loc[rth].groupby(days[rth]).last()
     change = close.diff()
@@ -67,6 +87,9 @@ class ThreeEngineArbiter1m:
     chop_min_er20: float | None = None
     vol_regime_max_ann_vol: float | None = None
     dd_throttle_pct: float | None = None
+    daily_ema_period: int | None = None
+    ct_stop_scale: float | None = None
+    ct_be_r: float = 0.75
 
     def __post_init__(self) -> None:
         if self.max_losses_per_day is not None and (
@@ -77,6 +100,14 @@ class ThreeEngineArbiter1m:
             value = getattr(self, key)
             if value is not None and (not math.isfinite(value) or value <= 0 or (key == "chop_min_er20" and value > 1)):
                 raise ValueError(f"invalid {key}")
+        if (self.daily_ema_period is None) != (self.ct_stop_scale is None):
+            raise ValueError("daily_ema_period and ct_stop_scale must be set together")
+        if self.daily_ema_period is not None and (type(self.daily_ema_period) is not int or self.daily_ema_period < 2):
+            raise ValueError("daily_ema_period must be an integer ≥2")
+        if self.ct_stop_scale is not None and not 0 < self.ct_stop_scale <= 1:
+            raise ValueError("ct_stop_scale must be in (0, 1]")
+        if not 0 < self.ct_be_r < 1:
+            raise ValueError("ct_be_r must be in (0, 1)")
 
     def prepare(self, bars_1m: pd.DataFrame) -> ThreeEngineSignals:
         bars_15m, bars_5m = (aggregate_minutes(bars_1m, tf) for tf in ("15m", "5m"))
@@ -98,6 +129,10 @@ class ThreeEngineArbiter1m:
     def replay(self, bars_1m: pd.DataFrame, signals: ThreeEngineSignals, roll_sessions,
                costs: Costs = Costs()) -> BacktestResult:
         orders = dict(signals.orders)
+        counter_trend_side = None
+        if self.daily_ema_period is not None:
+            gap = prior_day_ema_gap(signals.bars_5m, self.daily_ema_period)
+            counter_trend_side = -np.sign(gap.fillna(0)).astype(int)
         if self.chop_min_er20 is not None:
             chop = session_dates(signals.bars_15m).map(signals.regimes["er20"]) < self.chop_min_er20
             for name in (BREAKOUT, MOMENTUM):
@@ -142,4 +177,7 @@ class ThreeEngineArbiter1m:
             },
             flatten_at=FLATTEN_AT, no_new_entry_after=NO_NEW_ENTRY_AFTER, session_risk_limits=limits,
             dd_throttle_pct=self.dd_throttle_pct,
+            counter_trend_side=counter_trend_side,
+            counter_trend_scale=self.ct_stop_scale if self.ct_stop_scale is not None else 1.0,
+            counter_trend_be_r=self.ct_be_r,
         )
