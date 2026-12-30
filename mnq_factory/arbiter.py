@@ -1,7 +1,7 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 import math
 from numbers import Integral
 
@@ -18,6 +18,7 @@ class EngineSpec:
     max_trades_per_day: int | None = None
     group: str | None = None
     trade_cap_group: str | None = None
+    entry_window: tuple[time, time] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.priority, Integral):
@@ -25,6 +26,10 @@ class EngineSpec:
         cap = self.max_trades_per_day
         if cap is not None and (not isinstance(cap, Integral) or cap < 1):
             raise ValueError("max_trades_per_day must be a positive integer")
+        if self.entry_window is not None:
+            start, end = self.entry_window
+            if any(not isinstance(t, time) or t.tzinfo is not None for t in (start, end)) or start > end:
+                raise ValueError("entry_window requires ordered, timezone-naive ET times")
 
 
 class RollBlackoutCalendar:
@@ -176,11 +181,12 @@ class SingleSlotArbiter:
 
     def _new_state(
         self, index: pd.Index, engine_signals: Mapping[str, pd.Series],
+        *, engine_indexes: Mapping[str, pd.Index] | None = None,
     ) -> _ArbiterState:
         if engine_signals.keys() != self._names:
             raise ValueError("provide signals for exactly the registered engine names")
         for name, signals in engine_signals.items():
-            if not isinstance(signals, pd.Series) or not signals.index.equals(index):
+            if not isinstance(signals, pd.Series) or not signals.index.equals((engine_indexes or {}).get(name, index)):
                 raise ValueError(f"signals for {name!r} must be a Series aligned to the bars")
             if not signals.isin((-1, 0, 1)).all():
                 raise ValueError(f"signals for {name!r} must be -1, 0, or 1")
@@ -193,6 +199,8 @@ class SingleSlotArbiter:
         be eligible on the fill session, and blackout flattening takes effect at
         its first open. Prices and signals are never read ahead of their bar.
         """
+        if any(engine.entry_window is not None for engine in self._engines):
+            raise ValueError("engine entry windows require magnified execution")
         validate_bars(bars)
         state = self._new_state(bars.index, engine_signals)
         config = self._config
