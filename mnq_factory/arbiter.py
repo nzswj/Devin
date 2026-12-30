@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 import math
@@ -105,12 +105,17 @@ class SingleSlotArbiter:
             raise ValueError("register at least one engine and use unique engine names")
         self._config = config
 
-    def arbitrate(self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series]) -> ArbiterResult:
+    def arbitrate(
+        self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series], *,
+        close_on_bar: Callable[[int, int, float, bool], bool] | None = None,
+    ) -> ArbiterResult:
         """An exit or direction change must fill flat before the slot is reassigned.
 
         Only the scheduled next session label is used before its open: entries must
         be eligible on the fill session, and blackout flattening takes effect at
         its first open. Prices and signals are never read ahead of their bar.
+        The optional exit hook receives the bar offset, filled side, entry
+        price and whether the entry filled on this bar. It requests a next-open exit.
         """
         validate_bars(bars)
         if engine_signals.keys() != self._names:
@@ -161,7 +166,11 @@ class SingleSlotArbiter:
         side = target = 0
         entry_price = 0.0
         last = len(bars) - 1
-        for i, (day, opening, closing) in enumerate(zip(sessions, bars["open"], bars["close"])):
+        next_sessions = sessions[1:].append(sessions[-1:])
+        for i, (day, fill_day, opening, closing) in enumerate(
+            zip(sessions, next_sessions, bars["open"], bars["close"])
+        ):
+            just_entered = False
             if owner is not None and not target:
                 record_close(owner, day, side * (opening - entry_price) * MULTIPLIER - roundtrip_cost)
                 owner = None
@@ -169,13 +178,14 @@ class SingleSlotArbiter:
                 owner = pending_owner
                 entry_price = opening
                 trades[day, owner.name] += 1
+                just_entered = True
             side = target
 
-            fill_day = sessions[i + 1] if i < last else day
             blackout = day in blackout_days or fill_day in blackout_days
             target, pending_owner = 0, None
             if owner is not None:
-                if requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
+                stopped = close_on_bar is not None and close_on_bar(i, side, entry_price, just_entered)
+                if not stopped and requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
                     target, pending_owner = side, owner
             elif not blackout:
                 for engine in self._engines:
