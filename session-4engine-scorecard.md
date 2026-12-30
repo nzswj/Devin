@@ -95,20 +95,22 @@ were tested on IS only for robustness, not candidate selection. Frozen before
 OOS: trial **3**, stop **2.0** ATR, runner **3.0** ATR. Total registered
 `N = 3 candidates + 8 neighbors = 11`; no TV trials. No axial neighbor
 cleared PF 1.30, and none of the eight neighbors cleared PF 1.40.
+An execution-calendar bug-fix replay changed some IS candidate and neighbor
+PF values, but not the frozen configuration, holdout metrics, or verdict.
 
 | Trial | Purpose | Stop ATR | Runner ATR | IS PF |
 |---|---|---:|---:|---:|
-| 1 | Candidate | 1.5 | 2.5 | 1.06799 |
-| 2 | Candidate | 1.0 | 2.0 | 0.95454 |
+| 1 | Candidate | 1.5 | 2.5 | 1.06779 |
+| 2 | Candidate | 1.0 | 2.0 | 0.95372 |
 | 3 | Selected | 2.0 | 3.0 | 1.10361 |
-| 4 | Plateau | 1.6 | 2.4 | 1.06326 |
-| 5 | Plateau | 1.6 | 3.0 | 1.06379 |
+| 4 | Plateau | 1.6 | 2.4 | 1.06327 |
+| 5 | Plateau | 1.6 | 3.0 | 1.06380 |
 | 6 | Plateau | 1.6 | 3.6 | 1.05462 |
 | 7 | Plateau | 2.0 | 2.4 | 1.09375 |
 | 8 | Plateau | 2.0 | 3.6 | 1.09090 |
-| 9 | Plateau | 2.4 | 2.4 | 1.11923 |
-| 10 | Plateau | 2.4 | 3.0 | 1.12382 |
-| 11 | Plateau | 2.4 | 3.6 | 1.13706 |
+| 9 | Plateau | 2.4 | 2.4 | 1.11868 |
+| 10 | Plateau | 2.4 | 3.0 | 1.12326 |
+| 11 | Plateau | 2.4 | 3.6 | 1.13649 |
 
 ## Reproduction
 
@@ -132,4 +134,4 @@ python -m mnq_factory.session_4engine_research report \
 Release SHA-256: 5m `e8f3d5368553f22ab9789a7fe7bf3391f871b2be23936d6c2c476058173bda20`;
 roll calendar `95389503ddb7fc590e457dde291d85ff9da5ad5e3559a721f6d36782f2d9f3f8`.
 Frozen IS ledger SHA-256:
-`6bd6a31c4f2f2a0b72f5f1d410f9eee3b1099ba65d8d6f5f814656bcdd8bc78c`.
+`814eb72a4019b0a81a0ebd150a2479e1f55ac71ee29b74ee54d621c9fb38c84d`.

@@ -38,10 +38,12 @@ def _rth_exit_minutes(sessions: pd.DatetimeIndex) -> np.ndarray:
     first, last = sessions[0], sessions[-1]
     federal = USFederalHolidayCalendar().holidays(first, last, return_name=True)
     federal = federal.str.replace("’", "'")
-    early = federal[federal.isin({
+    regular_early = federal.isin({
         "Birthday of Martin Luther King, Jr.", "Washington's Birthday", "Memorial Day",
-        "Juneteenth National Independence Day", "Independence Day", "Labor Day", "Thanksgiving Day",
-    })].index
+        "Independence Day", "Labor Day", "Thanksgiving Day",
+    })
+    juneteenth = federal.eq("Juneteenth National Independence Day") & (federal.index.year >= 2022)
+    early = federal.index[regular_early | juneteenth]
     thanksgiving = USThanksgivingDay.dates(first - Day(1), last) + Day(1)
     special = (sessions.month == 12) & (sessions.day == 24) | (sessions.month == 7) & (sessions.day == 3)
     return np.select([sessions.isin(early), sessions.isin(thanksgiving) | special], [775, 790], default=955)

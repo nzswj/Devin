@@ -7,7 +7,7 @@ import pytest
 from mnq_factory.arbiter import RollBlackoutCalendar
 from mnq_factory.backtest import Costs, backtest
 from mnq_factory.strategies.session_4engine_arbiter import (
-    Session4EngineArbiter, WINDOWS, load_roll_blackouts,
+    Session4EngineArbiter, WINDOWS, _rth_exit_minutes, load_roll_blackouts,
 )
 from mnq_factory.strategy import get_strategy
 
@@ -108,6 +108,11 @@ def test_deadline_still_fills_at_1555_when_1550_bar_is_missing():
     strategy = ProbeStrategy({"G": [570]}, RollBlackoutCalendar())
     result = backtest(bars, strategy.generate_signals(bars, {}))
     assert result.trades.iloc[0].exit_date == time(bars, "15:55")
+
+
+def test_juneteenth_early_close_starts_in_2022():
+    sessions = pd.DatetimeIndex(["2021-06-18", "2022-06-20"])
+    assert _rth_exit_minutes(sessions).tolist() == [955, 775]
 
 
 def test_staged_stop_uses_fill_and_applies_locks_and_runner_on_subsequent_bars():
