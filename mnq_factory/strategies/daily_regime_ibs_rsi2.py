@@ -136,9 +136,7 @@ class DailyRegimeIbsRsi2(Strategy):
                 manager.open_position(prior_target, opens[i], opens[i] - prior_target * risk)
                 traded = True
 
-            # Use only the timestamp schedule for short sessions and no overnight fills.
-            can_hold = i + 2 < len(days) and days[i + 2] == days[i]
-            if day in blackouts or minute >= 930 or not can_hold:
+            if day in blackouts or minute >= 930:
                 manager.reset()
                 continue
             if manager.is_active:
@@ -153,10 +151,7 @@ class DailyRegimeIbsRsi2(Strategy):
                     targets[i] = prior_target
                 continue
 
-            if (
-                traded or not 585 <= minute <= 885
-                or minutes[i + 1] != minute + 15 or not atr[i] > 0
-            ):
+            if traded or not 585 <= minute <= 885 or not atr[i] > 0:
                 continue
             if regime[i] == 1 and ibs[i] <= ibs_thresh and rsi[i] <= rsi_thresh:
                 targets[i] = 1

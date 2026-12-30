@@ -87,21 +87,32 @@ def test_entry_stop_real_fill_and_one_trade_per_day(monkeypatch, side):
     assert trade.exit_price == 100 - side
 
 
-@pytest.mark.parametrize("end,signal_time,fill_time", [
-    ("15:45", "15:30", "15:45"),
-    ("12:45", "12:30", "12:45"),
-])
-def test_flatten_before_final_open_and_block_roll_sessions(monkeypatch, end, signal_time, fill_time):
-    bars = _bars("2023-03-13", "2023-03-14", end=end)
+def test_flatten_before_final_open_and_block_roll_sessions(monkeypatch):
+    bars = _bars("2023-03-13", "2023-03-14")
     indicators = pd.DataFrame(dict(regime=1, ibs=0.1, rsi=10, atr=2), index=bars.index)
     monkeypatch.setattr(DailyRegimeIbsRsi2, "indicators", lambda *args: indicators)
     strategy = DailyRegimeIbsRsi2(RollBlackoutCalendar([date(2023, 3, 14)]))
     signals = strategy.generate_signals(bars, strategy.default_params)
-    assert signals.loc[f"2023-03-13 {signal_time}"] == 0
+    assert signals.loc["2023-03-13 15:30"] == 0
     assert signals.loc["2023-03-14"].eq(0).all()
     trades = backtest(bars, signals).trades
     assert len(trades) == 1
-    assert trades.iloc[0].exit_date == pd.Timestamp(f"2023-03-13 {fill_time}", tz=TZ)
+    assert trades.iloc[0].exit_date == pd.Timestamp("2023-03-13 15:45", tz=TZ)
+
+
+@pytest.mark.parametrize("missing_time,prior_target", [("10:00", 1), ("15:45", 0)])
+def test_missing_future_bar_does_not_change_earlier_targets(monkeypatch, missing_time, prior_target):
+    bars = _bars("2023-03-13", "2023-03-14")
+    indicators = pd.DataFrame(dict(regime=1, ibs=0.1, rsi=10, atr=2), index=bars.index)
+    monkeypatch.setattr(DailyRegimeIbsRsi2, "indicators", lambda self, data, params: indicators.loc[data.index])
+    strategy = DailyRegimeIbsRsi2()
+    missing = pd.Timestamp(f"2023-03-13 {missing_time}", tz=TZ)
+    full = strategy.generate_signals(bars, strategy.default_params)
+    expected = full.loc[full.index < missing]
+    assert expected.iloc[-1] == prior_target
+    for subset in (bars.drop(missing), bars.loc[bars.index < missing]):
+        actual = strategy.generate_signals(subset, strategy.default_params)
+        pd.testing.assert_series_equal(actual.loc[actual.index < missing], expected)
 
 
 def test_ibs_reversion_exits_at_next_open(monkeypatch):
