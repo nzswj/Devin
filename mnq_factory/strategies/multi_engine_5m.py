@@ -53,9 +53,9 @@ def features(globex: pd.DataFrame) -> pd.DataFrame:
                     / bars["volume"].groupby(session).cumsum())
     for span in (8, 21):
         bars[f"ema{span}"] = close.groupby(session).transform(lambda x: x.ewm(span=span, adjust=False).mean())
-    opening_range = bars["minute"] < 9 * 60 + 45
-    bars["or_high"] = high.where(opening_range).groupby(session).cummax().groupby(session).ffill()
-    bars["or_low"] = low.where(opening_range).groupby(session).cummin().groupby(session).ffill()
+    opening_range = bars.groupby(session).cumcount().lt(3)
+    bars["or_high"] = high.where(opening_range).groupby(session).cummax().groupby(session).ffill().mask(opening_range)
+    bars["or_low"] = low.where(opening_range).groupby(session).cummin().groupby(session).ffill().mask(opening_range)
     return bars
 
 

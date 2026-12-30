@@ -6,7 +6,7 @@ import pytest
 from mnq_factory.arbiter import RollBlackoutCalendar
 from mnq_factory.backtest import Costs
 from mnq_factory.metrics import parameter_variants
-from mnq_factory.strategies.multi_engine_5m import CENTER, features, roll_blackouts, simulate
+from mnq_factory.strategies.multi_engine_5m import CENTER, engine_targets, features, roll_blackouts, simulate
 from mnq_factory.track_a_5m import REGISTERED_N, evaluate_release, load_period, reprice, tradeify_eod
 
 
@@ -51,6 +51,17 @@ def test_touch_exits_at_next_open_and_no_same_engine_reentry():
     doubled = reprice(result, bars, costs.doubled())
     assert doubled.daily_pnl.sum() == pytest.approx(-18 - 4 * costs.per_side)
     assert doubled.trades.iloc[0].net_pnl == pytest.approx(doubled.daily_pnl.sum())
+
+
+def test_opening_range_waits_for_three_observed_bars_when_a_bar_is_missing():
+    raw = session()
+    third, fourth = raw.index[3:5]
+    raw.iloc[3:5, :4] = [[100, 100, 91, 93], [93, 93, 84, 85]]
+    bars = features(raw.drop(raw.index[2]))
+    opening = engine_targets(bars, CENTER)["opening_breakout"]
+    assert opening.loc[third] == 0
+    assert bars.loc[fourth, "or_low"] == 91
+    assert opening.loc[fourth] == -1
 
 
 def test_roll_date_next_weekday_and_actual_contract_switch_block_entries():
