@@ -72,6 +72,28 @@ def test_single_slot_stop_starts_at_actual_fill_and_exits_next_open(monkeypatch)
     ]
 
 
+@pytest.mark.parametrize(("day", "checkpoint_bar"), [("2022-01-03", 24), ("2022-11-25", 12)])
+def test_losing_trade_flattens_after_missing_carry_checkpoint(monkeypatch, day, checkpoint_bar):
+    strategy = CompressionBreakoutVwapPullback15m()
+    bars = _bars([day], periods=checkpoint_bar + 4)
+    checkpoint, fallback, next_open = bars.index[checkpoint_bar:checkpoint_bar + 3]
+    bars.loc[:, ["open", "high", "low", "close"]] = [1000.0, 1001.0, 998.0, 999.0]
+    panel = pd.DataFrame({"compression_breakout": 0, "vwap_trend_pullback": 0,
+                          "atr": 1.0, "ema": 1000.0}, index=bars.index)
+    panel.iloc[0, 0] = 1
+    monkeypatch.setattr(strategy, "_indicators", lambda frame, _: panel.loc[frame.index])
+
+    for missing, expected_flat, expected_fill in (
+        ([], checkpoint, fallback), ([checkpoint], fallback, next_open),
+    ):
+        frame = bars.drop(missing)
+        targets = strategy.generate_signals(frame, strategy.default_params)
+        assert targets.loc[targets.index < expected_flat].eq(1).all()
+        assert targets.loc[expected_flat:].eq(0).all()
+        trades = backtest(frame, targets).trades
+        assert trades["exit_date"].tolist() == [expected_fill]
+
+
 def test_roll_blackout_is_scheduled_and_resets_indicators(monkeypatch):
     strategy = CompressionBreakoutVwapPullback15m()
     bars = _bars(["2022-03-10", "2022-03-11", "2022-03-14", "2022-03-15"])

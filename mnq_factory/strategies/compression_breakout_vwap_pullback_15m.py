@@ -36,7 +36,10 @@ def _schedule(bars: pd.DataFrame, sessions: pd.DatetimeIndex) -> tuple[np.ndarra
     partial = [early[day] for day in sessions]
     last_fill = np.where(partial, 12 * 60 + 15, 15 * 60)
     carry_check = np.where(partial, 12 * 60 + 30, 15 * 60 + 30)
-    return (minutes >= 9 * 60 + 30) & (minutes < last_fill), minutes == carry_check
+    rth_close = np.where(partial, 13 * 60, 16 * 60)
+    carry_window = (minutes >= carry_check) & (minutes < rth_close)
+    carry_window[carry_window] = ~sessions[carry_window].duplicated()
+    return (minutes >= 9 * 60 + 30) & (minutes < last_fill), carry_window
 
 
 def _blackout(bars: pd.DataFrame, sessions: pd.DatetimeIndex, switches: np.ndarray) -> RollBlackoutCalendar:
