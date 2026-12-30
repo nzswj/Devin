@@ -120,6 +120,22 @@ def test_volatility_regime_uses_prior_days_and_current_bar_signal_is_causal():
     assert metrics["oos"]["out_of_sample"]["trades"] == 1
 
 
+@pytest.mark.parametrize("during_switch", [True, False])
+def test_roll_blackout_range_does_not_inflate_momentum_atr_or_regime(during_switch):
+    days = pd.bdate_range("2023-02-01", periods=75)
+    roll_day = days[-4]
+    bars = history(days)
+    switch = (bars.session == roll_day) & (clock(bars) >= "12:00")
+    bars.loc[switch | (bars.session > roll_day), "symbol"] = "MNQM3"
+    bars.attrs["roll_dates"] = (roll_day.date(),)
+    shocked = switch if during_switch else bars.session == days[-5]
+    bars.loc[shocked, "high"] = 200.0
+    prepared = OrthogonalRthArbiter15m().prepare(bars)
+    after_roll = prepared.bars.session == days[-3]
+    assert prepared.momentum_atr[after_roll].tolist() == pytest.approx([2.0] * after_roll.sum())
+    assert prepared.regime[after_roll].tolist() == pytest.approx([1.0] * after_roll.sum())
+
+
 def test_missing_roll_calendar_and_misaligned_switch_fail_closed():
     strategy = OrthogonalRthArbiter15m()
     bars = history(pd.to_datetime(["2023-03-13", "2023-03-14"]))

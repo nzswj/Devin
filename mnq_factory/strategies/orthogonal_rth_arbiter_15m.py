@@ -60,6 +60,7 @@ def _compression(rth: pd.DataFrame) -> pd.DataFrame:
 
 def _momentum_and_regime(
     rth: pd.DataFrame, day: pd.DatetimeIndex, minute: np.ndarray, holiday: pd.DatetimeIndex,
+    calendar: RollBlackoutCalendar,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
     by_day = rth.groupby(day)
     opens = by_day["open"].first()
@@ -74,8 +75,9 @@ def _momentum_and_regime(
 
     noise = prior_full(moves.loc[full].rolling(14).mean())
     session_range = by_day["high"].max() - by_day["low"].min()
-    atr = prior_full(session_range.loc[full].rolling(14).mean())
-    normalized = (session_range / opens).loc[full]
+    range_valid = full & by_day["symbol"].nunique().eq(1) & ~opens.index.map(calendar.is_blackout)
+    atr = prior_full(session_range.loc[range_valid].rolling(14).mean())
+    normalized = (session_range / opens).loc[range_valid]
     fast = normalized.rolling(14).mean()
     slow = normalized.rolling(60).median().where(lambda x: x > 0)
     regime = prior_full(fast / slow).reindex(day).set_axis(rth.index)
@@ -179,7 +181,7 @@ class OrthogonalRthArbiter15m(ExecutionStrategy):
         entry_allowed = (
             ~day.isin(holiday) & day.isin(day[minute == RTH_OPEN]) & consecutive & (minute <= 915)
         )
-        momentum, atr, regime = _momentum_and_regime(rth, day, minute, holiday)
+        momentum, atr, regime = _momentum_and_regime(rth, day, minute, holiday, calendar)
         return PreparedRth(rth, sessions, calendar, _compression(rth), momentum, atr, regime,
                            entry_allowed, pd.Series(minute == FLATTEN, index=rth.index))
 
