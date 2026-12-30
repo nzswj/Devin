@@ -137,7 +137,9 @@ class Session4EngineArbiter(Strategy):
         calendar = self._blackouts if self._blackouts is not None else (
             RollBlackoutCalendar.quarterly_cme_equity_rolls(sessions[0].year, sessions[-1].year)
         )
-        flatten = minutes + 5 >= deadlines
+        next_session = np.r_[sessions[1:] != sessions[:-1], False]
+        next_minute = np.r_[minutes[1:], minutes[-1] + 5]
+        flatten = (minutes + 5 >= deadlines) | next_session | (next_minute >= deadlines)
         stops = StagedStopManager(StagedStopConfig(
             atr_trail_mult=params["runner_atr"], atr_trail_activate_r=2.0,
         ))

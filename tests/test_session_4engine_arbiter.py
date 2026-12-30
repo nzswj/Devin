@@ -102,6 +102,14 @@ def test_deadline_fills_flat(day, exit_clock):
     assert result.trades.iloc[0].exit_date == time(bars, exit_clock)
 
 
+def test_deadline_still_fills_at_1555_when_1550_bar_is_missing():
+    bars = session()
+    bars = bars.drop(time(bars, "15:50"))
+    strategy = ProbeStrategy({"G": [570]}, RollBlackoutCalendar())
+    result = backtest(bars, strategy.generate_signals(bars, {}))
+    assert result.trades.iloc[0].exit_date == time(bars, "15:55")
+
+
 def test_staged_stop_uses_fill_and_applies_locks_and_runner_on_subsequent_bars():
     bars = session()
     for clock, ohlc in {
