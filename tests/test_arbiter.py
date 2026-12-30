@@ -48,6 +48,23 @@ def test_caps_count_filled_entries_not_intents_and_reset_by_exchange_session():
     assert backtest(bars, result.signals).trades.entry_date.tolist() == list(bars.index[[1, 3, 6]])
 
 
+@pytest.mark.parametrize(("cap", "dollar_halt", "entered", "halted"), [
+    (1, None, [1], False),
+    (None, {"g": 5}, [1], True),
+    (None, None, [1, 4], False),
+])
+def test_unscheduled_roll_realizes_old_close_before_reassigning_slot(cap, dollar_halt, entered, halted):
+    bars, days = intraday([100, 100, 95, 200, 201, 202])
+    bars["symbol"] = ["old"] * 3 + ["new"] * 3
+    config = ArbiterConfig(group_loss_halt_dollars=dollar_halt)
+    result = arbitrate(bars, [EngineSpec("a", 0, cap, group="g")], config, a=[1] * len(bars))
+    simulated = backtest(bars, result.signals).trades
+    assert simulated.entry_date.tolist() == list(bars.index[entered])
+    assert simulated.iloc[0].exit_price == 95
+    assert result.daily_engine_trades == {(days[0], "a"): len(entered)}
+    assert ((days[0], "g") in result.halted_groups) is halted
+
+
 def test_cap_uses_fill_session_for_order_at_session_boundary():
     bars, days = intraday([100] * 6, [3, 3])
     result = arbitrate(bars, [EngineSpec("a", 0, 1)], a=[1, 0, 1, 0, 1, 0])
