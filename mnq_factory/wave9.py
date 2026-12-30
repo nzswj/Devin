@@ -190,7 +190,7 @@ def _plans(tape: _Tape) -> dict[str, list[TradePlan]]:
                       and prior.close < prior.open)
         if attrs.pre_holiday or turnaround:
             p2.append(TradePlan(opening, flat, 1))
-        if prior.ibs < .20 and prior.vol_ratio < 1.5:
+        if pd.notna(prior.ibs) and pd.notna(prior.vol_ratio) and prior.ibs < .20 and prior.vol_ratio < 1.5:
             p3.append(TradePlan(opening, flat, 1))
 
         next_roll = tape.next_roll(opening)
