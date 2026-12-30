@@ -46,11 +46,13 @@ class Wave7Rth:
         opening, high, low = (bars[k].to_numpy(dtype=float) for k in ("open", "high", "low"))
         clock = bars.index.tz_convert(EXCHANGE_TZ)
         minute = np.asarray(clock.hour * 60 + clock.minute)
-        if (minute % 5 != 0).any():
+        utc = bars.index.tz_convert("UTC")
+        off_grid = utc != utc.floor("5min")
+        switches = contract_switches(bars)
+        if off_grid.any() and (switches is None or not switches.to_numpy()[off_grid].all()):
             raise ValueError("Wave 7 requires 5m-aligned bars")
         if capital is None:
             capital = yearly_capital(bars)
-        switches = contract_switches(bars)
         blocked = set(pd.to_datetime(list(roll_sessions)))
         first_switch = pd.Series(np.flatnonzero(switches), index=bars.session[switches]).groupby(level=0).first()
         side = np.zeros(len(bars), dtype=int)

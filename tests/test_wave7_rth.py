@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from mnq_factory.backtest import Costs
+from mnq_factory.intraday import aggregate_minutes
 from mnq_factory.strategies.wave7_rth import Wave7Rth
 from mnq_factory.trial_ledger import TrialLedger
 from scripts import wave7
@@ -104,6 +105,23 @@ def test_unscheduled_roll_exits_old_contract_and_does_not_reenter(rth):
     trade, = strategy.run(rth, ()).trades.itertuples()
     assert trade.exit_date == rth.index[99]
     assert trade.exit_price == rth.close.iloc[99]
+
+
+def test_aggregated_split_rollover_bucket_does_not_reject_wave7(rth):
+    minutes = rth.copy()
+    minutes.attrs["timeframe"] = "1m"
+    roll = minutes.index[100] + pd.Timedelta(minutes=2)
+    minutes.loc[roll] = minutes.iloc[100]
+    minutes = minutes.sort_index()
+    minutes.loc[roll:, "symbol"] = "MNQM4"
+    bars = aggregate_minutes(minutes, "5m")
+    assert roll in bars.index
+    strategy = Wave7Rth("momentum", .0125, .8, 3)
+    trade, = strategy.run(bars, (), bars_1m=minutes).trades.itertuples()
+    assert trade.exit_date == minutes.index[100]
+    assert strategy.run(bars, [date(2024, 1, 3)], bars_1m=minutes).trades.empty
+    with pytest.raises(ValueError, match="5m-aligned"):
+        strategy.orders(bars.assign(symbol="MNQH4"), ())
 
 
 def test_compression_pullback_uses_session_vwap_and_can_trade(rth):
