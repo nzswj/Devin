@@ -67,7 +67,7 @@ class RollBlackoutCalendar:
 @dataclass(frozen=True)
 class ArbiterConfig:
     group_max_daily_losses: Mapping[str, int] | None = None
-    group_loss_halt_dollars: Mapping[str, float] | None = None
+    group_loss_halt_dollars: Mapping[str, float | Mapping[int, float]] | None = None
     blackout_calendar: RollBlackoutCalendar | None = None
     flatten_on_blackout: bool = True
     costs: Costs = Costs()
@@ -78,11 +78,10 @@ class ArbiterConfig:
             for limit in (self.group_max_daily_losses or {}).values()
         ):
             raise ValueError("group daily loss counts must be positive integers")
-        if any(
-            not math.isfinite(limit) or limit <= 0
-            for limit in (self.group_loss_halt_dollars or {}).values()
-        ):
-            raise ValueError("group daily dollar limits must be finite and positive")
+        for limit in (self.group_loss_halt_dollars or {}).values():
+            levels = limit.values() if isinstance(limit, Mapping) else (limit,)
+            if not levels or any(not math.isfinite(level) or level <= 0 for level in levels):
+                raise ValueError("group daily dollar limits must be finite and positive")
 
 
 @dataclass(frozen=True)
@@ -95,6 +94,68 @@ class ArbiterResult:
     halted_groups: set[tuple[pd.Timestamp, str]]
 
 
+@dataclass(frozen=True)
+class EngineOrders:
+    """Fresh close-of-bar entry requests with fill-relative brackets in points and R."""
+
+    entries: pd.Series
+    risk_points: pd.Series
+    reward_r: float
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.reward_r) or self.reward_r <= 0:
+            raise ValueError("reward_r must be finite and positive")
+
+
+class _ArbiterState:
+    def __init__(self, engines: Sequence[EngineSpec], config: ArbiterConfig) -> None:
+        self.engines = engines
+        self.config = config
+        self.trades: Counter[tuple[pd.Timestamp, str]] = Counter()
+        self.losses: Counter[tuple[pd.Timestamp, str]] = Counter()
+        self.pnl: Counter[tuple[pd.Timestamp, str]] = Counter()
+        self.halted: set[tuple[pd.Timestamp, str]] = set()
+
+    def is_blackout(self, day: pd.Timestamp) -> bool:
+        calendar = self.config.blackout_calendar
+        return calendar is not None and calendar.is_blackout(day)
+
+    def select(self, day: pd.Timestamp, requests: Mapping[str, int]) -> EngineSpec | None:
+        for engine in self.engines:
+            cap = engine.max_trades_per_day
+            if (
+                requests[engine.name]
+                and (cap is None or self.trades[day, engine.name] < cap)
+                and (day, engine.group) not in self.halted
+            ):
+                return engine
+        return None
+
+    def record_fill(self, engine: EngineSpec, day: pd.Timestamp) -> None:
+        self.trades[day, engine.name] += 1
+
+    def record_close(self, engine: EngineSpec, day: pd.Timestamp, net_pnl: float) -> None:
+        group = engine.group
+        if group is None:
+            return
+        key = (day, group)
+        self.losses[key] += int(net_pnl < 0)
+        self.pnl[key] += net_pnl
+        count_limit = (self.config.group_max_daily_losses or {}).get(group)
+        dollar_limit = (self.config.group_loss_halt_dollars or {}).get(group)
+        if isinstance(dollar_limit, Mapping):
+            dollar_limit = dollar_limit[day.year]
+        pnl = self.pnl[key]
+        if (
+            (count_limit is not None and self.losses[key] >= count_limit)
+            or (
+                dollar_limit is not None
+                and (pnl <= -dollar_limit or math.isclose(pnl, -dollar_limit, rel_tol=0.0, abs_tol=1e-9))
+            )
+        ):
+            self.halted.add(key)
+
+
 class SingleSlotArbiter:
     """Choose close-of-bar targets for a single contract, filled at the next open."""
 
@@ -105,6 +166,18 @@ class SingleSlotArbiter:
             raise ValueError("register at least one engine and use unique engine names")
         self._config = config
 
+    def _new_state(
+        self, index: pd.Index, engine_signals: Mapping[str, pd.Series],
+    ) -> _ArbiterState:
+        if engine_signals.keys() != self._names:
+            raise ValueError("provide signals for exactly the registered engine names")
+        for name, signals in engine_signals.items():
+            if not isinstance(signals, pd.Series) or not signals.index.equals(index):
+                raise ValueError(f"signals for {name!r} must be a Series aligned to the bars")
+            if not signals.isin((-1, 0, 1)).all():
+                raise ValueError(f"signals for {name!r} must be -1, 0, or 1")
+        return _ArbiterState(self._engines, self._config)
+
     def arbitrate(self, bars: pd.DataFrame, engine_signals: Mapping[str, pd.Series]) -> ArbiterResult:
         """An exit or direction change must fill flat before the slot is reassigned.
 
@@ -113,49 +186,14 @@ class SingleSlotArbiter:
         its first open. Prices and signals are never read ahead of their bar.
         """
         validate_bars(bars)
-        if engine_signals.keys() != self._names:
-            raise ValueError("provide signals for exactly the registered engine names")
-        for name, signals in engine_signals.items():
-            if not isinstance(signals, pd.Series) or not signals.index.equals(bars.index):
-                raise ValueError(f"signals for {name!r} must be a Series aligned to the bars")
-            if not signals.isin((-1, 0, 1)).all():
-                raise ValueError(f"signals for {name!r} must be -1, 0, or 1")
-
+        state = self._new_state(bars.index, engine_signals)
         config = self._config
-        count_limits = config.group_max_daily_losses or {}
-        dollar_limits = config.group_loss_halt_dollars or {}
         roundtrip_cost = 2 * config.costs.per_side
-        trades: Counter[tuple[pd.Timestamp, str]] = Counter()
-        group_losses: Counter[tuple[pd.Timestamp, str]] = Counter()
-        group_pnl: Counter[tuple[pd.Timestamp, str]] = Counter()
-        halted: set[tuple[pd.Timestamp, str]] = set()
-
-        def record_close(engine: EngineSpec, day: pd.Timestamp, net_pnl: float) -> None:
-            group = engine.group
-            if group is None:
-                return
-            key = (day, group)
-            group_losses[key] += int(net_pnl < 0)
-            group_pnl[key] += net_pnl
-            dollar_limit = dollar_limits.get(group)
-            pnl = group_pnl[key]
-            if (
-                (group in count_limits and group_losses[key] >= count_limits[group])
-                or (
-                    dollar_limit is not None
-                    and (
-                        pnl <= -dollar_limit
-                        or math.isclose(pnl, -dollar_limit, rel_tol=0.0, abs_tol=1e-9)
-                    )
-                )
-            ):
-                halted.add(key)
 
         sessions = session_dates(bars)
         switches = contract_switches(bars)
         roll = switches.to_numpy() if switches is not None else [False] * len(bars)
-        calendar = config.blackout_calendar
-        blackout_days = {day for day in sessions.unique() if calendar and calendar.is_blackout(day)}
+        blackout_days = {day for day in sessions.unique() if state.is_blackout(day)}
         requests = {name: series.to_numpy(dtype=int) for name, series in engine_signals.items()}
         targets: list[int] = []
         owners: list[str | None] = []
@@ -166,16 +204,16 @@ class SingleSlotArbiter:
         last = len(bars) - 1
         for i, (day, opening, closing) in enumerate(zip(sessions, bars["open"], bars["close"])):
             if owner is not None and roll[i]:
-                record_close(owner, sessions[i - 1], side * (previous_close - entry_price) * MULTIPLIER - roundtrip_cost)
+                state.record_close(owner, sessions[i - 1], side * (previous_close - entry_price) * MULTIPLIER - roundtrip_cost)
                 owner, pending_owner, target = None, None, 0
                 targets[-1], owners[-1] = 0, None
             elif owner is not None and not target:
-                record_close(owner, day, side * (opening - entry_price) * MULTIPLIER - roundtrip_cost)
+                state.record_close(owner, day, side * (opening - entry_price) * MULTIPLIER - roundtrip_cost)
                 owner = None
             elif pending_owner is not None and not side:
                 owner = pending_owner
                 entry_price = opening
-                trades[day, owner.name] += 1
+                state.record_fill(owner, day)
             side = target
 
             fill_day = sessions[i + 1] if i < last else day
@@ -185,26 +223,19 @@ class SingleSlotArbiter:
                 if requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
                     target, pending_owner = side, owner
             elif not blackout:
-                for engine in self._engines:
-                    request = requests[engine.name][i]
-                    cap = engine.max_trades_per_day
-                    if (
-                        request
-                        and (cap is None or trades[fill_day, engine.name] < cap)
-                        and (fill_day, engine.group) not in halted
-                    ):
-                        target, pending_owner = int(request), engine
-                        break
+                pending_owner = state.select(fill_day, {name: values[i] for name, values in requests.items()})
+                if pending_owner is not None:
+                    target = int(requests[pending_owner.name][i])
 
             targets.append(target)
             owners.append(pending_owner.name if pending_owner is not None else None)
             previous_close = closing
             if i == last and owner is not None:
-                record_close(owner, day, side * (closing - entry_price) * MULTIPLIER - roundtrip_cost)
+                state.record_close(owner, day, side * (closing - entry_price) * MULTIPLIER - roundtrip_cost)
 
         return ArbiterResult(
             pd.Series(targets, index=bars.index, name="signals", dtype=int),
             pd.Series(owners, index=bars.index, name="active_engine", dtype=object),
-            dict(trades),
-            halted,
+            dict(state.trades),
+            state.halted,
         )
