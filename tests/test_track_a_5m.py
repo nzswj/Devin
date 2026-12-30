@@ -7,7 +7,7 @@ from mnq_factory.arbiter import RollBlackoutCalendar
 from mnq_factory.backtest import Costs
 from mnq_factory.metrics import parameter_variants
 from mnq_factory.strategies.multi_engine_5m import CENTER, features, roll_blackouts, simulate
-from mnq_factory.track_a_5m import REGISTERED_N, load_period, reprice, tradeify_eod
+from mnq_factory.track_a_5m import REGISTERED_N, evaluate_release, load_period, reprice, tradeify_eod
 
 
 def session():
@@ -77,3 +77,18 @@ def test_tradeify_checks_adverse_intraday_mark_against_prior_eod_floor():
     assert result["max_drawdown_against_prior_eod_peak_usd"] == pytest.approx(2211.12)
     assert result["first_breach"] == "2023-02-02"
     assert not result["pass"]
+
+
+def test_release_scorecard_renders_fixed_holdout_and_registered_trials(tmp_path):
+    raw = session()
+    holdout = raw.set_axis(raw.index + pd.Timedelta(days=365)).assign(symbol="MNQH4")
+    prices, rolls = tmp_path / "release.csv.gz", tmp_path / "roll.csv"
+    pd.concat([raw, holdout]).rename_axis("ts").drop(columns="session").to_csv(prices)
+    pd.DataFrame({"ts": ["2022-12-12", "2023-12-11"], "symbol": ["MNQH3", "MNQH4"]}).to_csv(
+        rolls, index=False,
+    )
+    card, periods = evaluate_release(prices, rolls)
+    rendered = card.format_markdown()
+    assert "| OOS | 2024-02-02 to 2024-02-02 | 1 |" in rendered
+    assert "Input including baseline: 1; additional grid trials: 80; DSR N: 81." in rendered
+    assert periods["full"]["trade_count"] == 2

@@ -1,0 +1,1157 @@
+{
+  "strategy": "track_a_multi_engine_5m",
+  "start": "2020-01-02",
+  "end": "2026-11-26",
+  "bars": 136901,
+  "sources": {
+    "Databento GLBX.MDP3 MNQ release data-mnq-2020-2026": 136901
+  },
+  "costs": {
+    "commission_per_side": 0.62,
+    "slippage_ticks_per_side": 1.0
+  },
+  "metrics": {
+    "start": "2020-01-02",
+    "end": "2026-11-26",
+    "annual_return": -0.16707599387520652,
+    "monthly_return": -0.013922999489600544,
+    "max_drawdown": 1.4031299532880466,
+    "return_drawdown": -0.11907378463675897,
+    "pf": 0.965725825788448,
+    "stress_pf": 0.9206843291040638,
+    "stress_net_usd": -15114.840000000026,
+    "sharpe": -0.3262227556828305,
+    "dsr": 0.0004673332877761493,
+    "recovery_days": 2464,
+    "underwater_at_end": true,
+    "round_trip_usd": 2.24,
+    "mean_trade_usd": -1.6276663254861878,
+    "trade_cost_multiple": -0.7266367524491909,
+    "net_usd": -6360.92000000002,
+    "trade_count": 3908,
+    "years_elapsed": 6.9022635646180275,
+    "includes_2020_and_2022": true,
+    "worst_year_return": -0.7523662406965318,
+    "profitable_year_fraction": 0.2857142857142857,
+    "consecutive_losing_years": 2,
+    "without_best_year": -1.2043665171955258,
+    "annual": [
+      {
+        "year": 2020,
+        "capital_usd": 3560.5,
+        "return": -0.7523662406965318
+      },
+      {
+        "year": 2021,
+        "capital_usd": 5075.5,
+        "return": 0.03534233080484652
+      },
+      {
+        "year": 2022,
+        "capital_usd": 6597.8,
+        "return": -0.060774803722453245
+      },
+      {
+        "year": 2023,
+        "capital_usd": 4377.0,
+        "return": -0.058510395247886954
+      },
+      {
+        "year": 2024,
+        "capital_usd": 6692.6,
+        "return": 0.051163972148342715
+      },
+      {
+        "year": 2025,
+        "capital_usd": 8473.2,
+        "return": -0.11381768399188046
+      },
+      {
+        "year": 2026,
+        "capital_usd": 10157.5,
+        "return": -0.2542397243416198
+      }
+    ],
+    "trimmed": {
+      "requested": 79,
+      "removed": 79,
+      "net_usd": -43800.46000000002,
+      "pf": 0.763992536207637
+    },
+    "tradeify": {
+      "starting_balance_usd": 50000,
+      "trailing_buffer_usd": 2000,
+      "max_eod_to_eod_drawdown_usd": 8332.739999999927,
+      "max_drawdown_against_prior_eod_peak_usd": 8461.359999999928,
+      "first_breach": "2020-03-23",
+      "pass": false
+    },
+    "parameters": {
+      "opening_atr": 0.25,
+      "reversion_atr": 1.5,
+      "trend_atr": 0.5,
+      "stop_atr": 1.5
+    },
+    "plateau": {
+      "neighbor_count": 80,
+      "neighbors": [
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9850594410572991,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9694267947046841,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9663943399562102,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9882509187935943,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9680188845242234,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9658479411247102,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9929116867698446,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9732889262779304,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9720995423467814,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9937424655342826,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9738749662690664,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9728587895099079,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9972667060474586,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9725274249181641,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9724623370198366,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 1.0024338472807084,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9781540097563377,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9791932867481906,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9817665124627114,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9600045384317035,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9724005938614119,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.985075245719926,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9582761837433638,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9719761310646878,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9899226496256499,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9634930252222449,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.2,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9789645565524234,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9698834012549697,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9636036872380717,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.955576434426891,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9726970930441305,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9620516061849527,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9547549150743223,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9767900316798964,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9671247411014929,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9605834386731602,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9780645262684904,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9679017356617439,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9617553317577255,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9811852475730739,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9610688240587743,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9857446288517818,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9718216770953276,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9673532713370009,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9656411603800217,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9537426773052267,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.960862652428648,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9685227005363183,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9518475953786661,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9601246720857889,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9727255014524216,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9568343215317349,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.25,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9666291915398919,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9728377136413835,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.971760202775728,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9585052118028985,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9757709906518371,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.970368783632024,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9577461337410019,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9800457068103741,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9758829689612418,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.2000000000000002,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9637916256679072,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9812496204609243,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9764049207999491,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9648656933077737,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.984505169991752,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9750808796384517,
+          "changed": 1
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9642504291484776,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9892703132268165,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.980978841487705,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.5,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9707744985377894,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9687132327593606,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.5
+          },
+          "pf": 0.962221959532675,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.4,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9640818904007533,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9717264871795657,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9604989688963487,
+          "changed": 2
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.5,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9634201983126799,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.2000000000000002
+          },
+          "pf": 0.9761304869900508,
+          "changed": 4
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.5
+          },
+          "pf": 0.9659697757229719,
+          "changed": 3
+        },
+        {
+          "parameters": {
+            "opening_atr": 0.3,
+            "reversion_atr": 1.7999999999999998,
+            "trend_atr": 0.6,
+            "stop_atr": 1.7999999999999998
+          },
+          "pf": 0.9701833642427315,
+          "changed": 4
+        }
+      ],
+      "fraction_pf_130": 0.0,
+      "fraction_pf_140": 0.0,
+      "isolated": true,
+      "no_axial_cliff": false
+    },
+    "oos": {
+      "in_sample": {
+        "start": "2020-01-02",
+        "end": "2023-12-29",
+        "trades": 2275,
+        "pf": 0.9664022844530653,
+        "annual_return": -0.20950317537279728
+      },
+      "out_of_sample": {
+        "start": "2024-01-02",
+        "end": "2026-11-26",
+        "trades": 1633,
+        "pf": 0.9650323124994404,
+        "annual_return": -0.10919146308099754
+      },
+      "pf_retention": 0.998582399922202,
+      "return_retention": null
+    },
+    "registered_trials": 1,
+    "total_trials": 81
+  },
+  "metric_statuses": {
+    "annual_return": "redline",
+    "max_drawdown": "redline",
+    "return_drawdown": "redline",
+    "profit_factor": "redline",
+    "sharpe": "redline",
+    "dsr": "redline",
+    "recovery": "redline",
+    "trade_expectancy": "redline",
+    "sample": "pass",
+    "annual_stability": "redline",
+    "plateau": "redline",
+    "oos": "redline"
+  },
+  "gates": {
+    "1_cost_doubling": "fail",
+    "2_trim_winners": "fail",
+    "3_normalization": "pass",
+    "4_qc_reproduction": "pending",
+    "5_single_contract": "pass",
+    "6_parameter_plateau": "fail",
+    "7_registered_trials": "pass"
+  },
+  "verdict": "\u6dd8\u6c70",
+  "qc": null,
+  "timeframe": "5m",
+  "sessions": 1786,
+  "filtered_out_of_session": 0,
+  "instrument_switches": null,
+  "roll_gaps_in_pnl": null,
+  "periods": {
+    "in_sample": {
+      "start": "2020-01-02",
+      "end": "2023-12-29",
+      "annual_return": -0.20950317537279728,
+      "monthly_return": -0.017458597947733107,
+      "max_drawdown": 1.1039720419387309,
+      "return_drawdown": -0.18977217485044287,
+      "pf": 0.9664022844530653,
+      "stress_pf": 0.9148190934047216,
+      "stress_net_usd": -8252.500000000015,
+      "sharpe": -0.3699588989862575,
+      "dsr": 0.0007164211873827745,
+      "recovery_days": 1401,
+      "underwater_at_end": true,
+      "round_trip_usd": 2.24,
+      "mean_trade_usd": -1.387472527472532,
+      "trade_cost_multiple": -0.6194073783359517,
+      "net_usd": -3156.50000000001,
+      "trade_count": 2275,
+      "years_elapsed": 3.991868416189244,
+      "includes_2020_and_2022": true,
+      "worst_year_return": -0.7523662406965318,
+      "profitable_year_fraction": 0.25,
+      "consecutive_losing_years": 2,
+      "without_best_year": -0.871651439666872,
+      "annual": [
+        {
+          "year": 2020,
+          "capital_usd": 3560.5,
+          "return": -0.7523662406965318
+        },
+        {
+          "year": 2021,
+          "capital_usd": 5075.5,
+          "return": 0.03534233080484652
+        },
+        {
+          "year": 2022,
+          "capital_usd": 6597.8,
+          "return": -0.060774803722453245
+        },
+        {
+          "year": 2023,
+          "capital_usd": 4377.0,
+          "return": -0.058510395247886954
+        }
+      ],
+      "trimmed": {
+        "requested": 46,
+        "removed": 46,
+        "net_usd": -21401.96000000001,
+        "pf": 0.7721980154516495
+      },
+      "tradeify": {
+        "starting_balance_usd": 50000,
+        "trailing_buffer_usd": 2000,
+        "max_eod_to_eod_drawdown_usd": 4791.459999999976,
+        "max_drawdown_against_prior_eod_peak_usd": 4851.579999999976,
+        "first_breach": "2020-03-23",
+        "pass": false
+      }
+    },
+    "out_of_sample": {
+      "start": "2024-01-02",
+      "end": "2026-11-26",
+      "annual_return": -0.10919146308099754,
+      "monthly_return": -0.009099288590083129,
+      "max_drawdown": 0.686357100797107,
+      "return_drawdown": -0.15908841469577142,
+      "pf": 0.9650323124994404,
+      "stress_pf": 0.926749810372319,
+      "stress_net_usd": -6862.340000000011,
+      "sharpe": -0.25472291708671035,
+      "dsr": 0.0019379320374677995,
+      "recovery_days": 996,
+      "underwater_at_end": true,
+      "round_trip_usd": 2.24,
+      "mean_trade_usd": -1.9622902633190518,
+      "trade_cost_multiple": -0.8760224389817195,
+      "net_usd": -3204.4200000000083,
+      "trade_count": 1633,
+      "years_elapsed": 2.902181427407818,
+      "includes_2020_and_2022": false,
+      "worst_year_return": -0.2542397243416198,
+      "profitable_year_fraction": 0.3333333333333333,
+      "consecutive_losing_years": 2,
+      "without_best_year": -0.36805740833350026,
+      "annual": [
+        {
+          "year": 2024,
+          "capital_usd": 6692.6,
+          "return": 0.051163972148342715
+        },
+        {
+          "year": 2025,
+          "capital_usd": 8473.2,
+          "return": -0.11381768399188046
+        },
+        {
+          "year": 2026,
+          "capital_usd": 10157.5,
+          "return": -0.2542397243416198
+        }
+      ],
+      "trimmed": {
+        "requested": 33,
+        "removed": 33,
+        "net_usd": -21301.00000000001,
+        "pf": 0.7675564653043566
+      },
+      "tradeify": {
+        "starting_balance_usd": 50000,
+        "trailing_buffer_usd": 2000,
+        "max_eod_to_eod_drawdown_usd": 6775.760000000004,
+        "max_drawdown_against_prior_eod_peak_usd": 6904.380000000004,
+        "first_breach": "2024-05-15",
+        "pass": false
+      }
+    },
+    "full": {
+      "start": "2020-01-02",
+      "end": "2026-11-26",
+      "annual_return": -0.16707599387520652,
+      "monthly_return": -0.013922999489600544,
+      "max_drawdown": 1.4031299532880466,
+      "return_drawdown": -0.11907378463675897,
+      "pf": 0.965725825788448,
+      "stress_pf": 0.9206843291040638,
+      "stress_net_usd": -15114.840000000026,
+      "sharpe": -0.3262227556828305,
+      "dsr": 0.0004673332877761493,
+      "recovery_days": 2464,
+      "underwater_at_end": true,
+      "round_trip_usd": 2.24,
+      "mean_trade_usd": -1.6276663254861878,
+      "trade_cost_multiple": -0.7266367524491909,
+      "net_usd": -6360.92000000002,
+      "trade_count": 3908,
+      "years_elapsed": 6.9022635646180275,
+      "includes_2020_and_2022": true,
+      "worst_year_return": -0.7523662406965318,
+      "profitable_year_fraction": 0.2857142857142857,
+      "consecutive_losing_years": 2,
+      "without_best_year": -1.2043665171955258,
+      "annual": [
+        {
+          "year": 2020,
+          "capital_usd": 3560.5,
+          "return": -0.7523662406965318
+        },
+        {
+          "year": 2021,
+          "capital_usd": 5075.5,
+          "return": 0.03534233080484652
+        },
+        {
+          "year": 2022,
+          "capital_usd": 6597.8,
+          "return": -0.060774803722453245
+        },
+        {
+          "year": 2023,
+          "capital_usd": 4377.0,
+          "return": -0.058510395247886954
+        },
+        {
+          "year": 2024,
+          "capital_usd": 6692.6,
+          "return": 0.051163972148342715
+        },
+        {
+          "year": 2025,
+          "capital_usd": 8473.2,
+          "return": -0.11381768399188046
+        },
+        {
+          "year": 2026,
+          "capital_usd": 10157.5,
+          "return": -0.2542397243416198
+        }
+      ],
+      "trimmed": {
+        "requested": 79,
+        "removed": 79,
+        "net_usd": -43800.46000000002,
+        "pf": 0.763992536207637
+      },
+      "tradeify": {
+        "starting_balance_usd": 50000,
+        "trailing_buffer_usd": 2000,
+        "max_eod_to_eod_drawdown_usd": 8332.739999999927,
+        "max_drawdown_against_prior_eod_peak_usd": 8461.359999999928,
+        "first_breach": "2020-03-23",
+        "pass": false
+      }
+    }
+  },
+  "assets_sha256": {
+    "mnq_5m_2020_2026.csv.gz": "e8f3d5368553f22ab9789a7fe7bf3391f871b2be23936d6c2c476058173bda20",
+    "mnq_roll_dates.csv": "95389503ddb7fc590e457dde291d85ff9da5ad5e3559a721f6d36782f2d9f3f8"
+  }
+}

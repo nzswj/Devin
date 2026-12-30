@@ -10,7 +10,7 @@ from .backtest import MULTIPLIER, BacktestResult, Costs
 from .data import session_dates, validate_bars
 from .intraday import EXCHANGE_TZ
 from .metrics import parameter_variants, profit_factor, summarize_results, yearly_capital
-from .scorecard import Scorecard, evaluate
+from .scorecard import Scorecard, _json_value, evaluate
 from .strategies.multi_engine_5m import CENTER, features, roll_blackouts, simulate
 
 
@@ -111,6 +111,13 @@ def _audit(run: BacktestResult, capital: pd.Series, costs: Costs) -> None:
         raise ValueError("single-slot or trade accounting reconciliation failed")
 
 
+def _slice_summary(period: dict) -> dict:
+    return {
+        "start": period["start"], "end": period["end"], "trades": period["trade_count"],
+        "pf": period["pf"], "annual_return": period["annual_return"],
+    }
+
+
 def evaluate_release(asset: Path, roll_asset: Path) -> tuple[Scorecard, dict]:
     costs = Costs()
     rolls = pd.read_csv(roll_asset)
@@ -160,13 +167,13 @@ def evaluate_release(asset: Path, roll_asset: Path) -> tuple[Scorecard, dict]:
         }
     train, holdout = (periods[k] for k in ("in_sample", "out_of_sample"))
     oos = {
-        "in_sample": train, "out_of_sample": holdout,
+        "in_sample": _slice_summary(train), "out_of_sample": _slice_summary(holdout),
         "pf_retention": holdout["pf"] / train["pf"] if train["pf"] > 0 else None,
         "return_retention": holdout["annual_return"] / train["annual_return"] if train["annual_return"] > 0 else None,
     }
     m = {
         **periods["full"], "parameters": CENTER, "plateau": plateau, "oos": oos,
-        "registered_trials": REGISTERED_N, "total_trials": REGISTERED_N,
+        "registered_trials": 1, "total_trials": REGISTERED_N,
     }
     rows, gates, verdict = evaluate(m)
     return Scorecard(
@@ -184,7 +191,7 @@ def main() -> None:
     args = parser.parse_args()
     scorecard, periods = evaluate_release(args.bars, args.rolls)
     report = scorecard.to_dict()
-    report["periods"] = periods
+    report["periods"] = _json_value(periods)
     report["assets_sha256"] = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (args.bars, args.rolls)}
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(scorecard.format_markdown())
