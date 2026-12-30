@@ -45,9 +45,11 @@ def test_daily_ibs_recovery_and_1545_fills_across_dst(bars):
     pd.testing.assert_series_equal(targets(bars.iloc[:6]), signals.iloc[:6])
 
 
-def test_missing_1545_bar_never_fills_entry_at_next_available_open(bars):
+def test_missing_1545_bar_does_not_change_the_entry_signal(bars):
     missing = bars.drop(bars.index[4])
-    assert not targets(missing).any()
+    signals = targets(missing)
+    assert signals.loc[bars.index[3]] == 1
+    assert backtest(missing, signals).trades.iloc[0].entry_date == bars.index[5]
 
 
 def test_staged_stop_is_initialized_from_the_actual_fill(bars):
@@ -105,14 +107,33 @@ def test_empty_invalid_input_and_plateau(bars):
     assert len(parameter_variants(strategy.default_params, strategy.primary_params)) == 8
 
 
-def test_overnight_exit_at_next_rth_open_or_skip_if_missing(bars):
+def test_overnight_exit_at_next_rth_open(bars):
     morning = bars.iloc[[5]].copy()
     morning.index -= pd.Timedelta(minutes=15)
     full = pd.concat([bars, morning]).sort_index()
     trade = backtest(full, targets(full, overnight=1)).trades.iloc[0]
     assert trade.entry_date == pd.Timestamp("2023-03-10 20:45Z")
     assert trade.exit_date == pd.Timestamp("2023-03-13 13:30Z")
-    assert not targets(bars, overnight=1).any()
+    missing = targets(bars, overnight=1)
+    assert missing.loc[bars.index[3]] == 1
+    assert missing.loc[bars.index[5]] == 0
+
+
+@pytest.mark.parametrize("overnight", [0, 1])
+@pytest.mark.parametrize("roll_dates", [None, [], [date(2023, 3, 14)]])
+def test_every_prefix_matches_full_targets_through_entry_and_roll(bars, overnight, roll_dates):
+    morning = bars.iloc[[5]].copy()
+    morning.index -= pd.Timedelta(minutes=15)
+    switch = bars.iloc[[-1]].copy()
+    switch.index += pd.Timedelta(days=1)
+    switch["session"] += pd.Timedelta(days=1)
+    frame = pd.concat([bars, morning, switch]).sort_index()
+    frame["symbol"] = ["old"] * (len(frame) - 1) + ["new"]
+    strategy = DailyIbsSwing15m(roll_dates=roll_dates)
+    full = targets(frame, strategy, overnight=overnight)
+    assert full.loc[bars.index[3]] == 1
+    for k in range(len(frame) + 1):
+        pd.testing.assert_series_equal(targets(frame.iloc[:k], strategy, overnight=overnight), full.iloc[:k])
 
 
 def test_two_sided_mirrors_long_with_prior_low_exit(bars):

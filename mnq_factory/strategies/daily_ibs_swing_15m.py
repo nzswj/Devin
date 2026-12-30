@@ -1,4 +1,8 @@
-"""Daily RTH IBS swing with next-open execution on start-stamped 15m bars."""
+"""Daily RTH IBS swing with next-open execution on start-stamped 15m bars.
+
+Orders target scheduled opens. If the next bar is missing, the factory fills
+at the next available open without retrospectively changing the signal.
+"""
 
 from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
@@ -136,11 +140,6 @@ class DailyIbsSwing15m(Strategy):
         daily = daily.reindex(days)[["ibs", "sma", "atr", "previous_high", "previous_low", "rsi"]].to_numpy()
 
         safe = ~_roll_blackout(sessions, self._roll_dates)
-        next_same_day = np.r_[day_id[1:] == day_id[:-1], False]
-        next_quarter = np.r_[utc[1:] - utc[:-1] == pd.Timedelta(minutes=15), False]
-        morning_exit = (minutes == RTH_OPEN - 15) & next_same_day & next_quarter
-        morning_days = np.zeros(len(days) + 1, dtype=bool)
-        morning_days[day_id[morning_exit]] = True
         stop_config = (
             StagedStopConfig(stage1_lock_r=-1, stage2_lock_r=-1) if catastrophe_only else
             StagedStopConfig(atr_trail_mult=1.25, atr_trail_activate_r=1.0)
@@ -154,7 +153,6 @@ class DailyIbsSwing15m(Strategy):
         ):
             day = day_id[i]
             at_decision = minutes[i] == decision[i]
-            exact_fill = next_same_day[i] and next_quarter[i]
             side = targets[i - 1] if i else 0
             if side:
                 if not manager.is_active:
@@ -162,12 +160,12 @@ class DailyIbsSwing15m(Strategy):
                     entry_day = day
                 stopped = manager.on_bar(high, low, close, trade_atr).stopped
                 if overnight:
-                    exit_signal = day > entry_day and morning_exit[i]
+                    exit_signal = day > entry_day and RTH_OPEN - 15 <= minutes[i] < 17 * 60
                 else:
                     exit_signal = day - entry_day + 1 >= params["max_hold"] and (
-                        minutes[i] >= decision[i] or not next_same_day[i]
+                        minutes[i] >= decision[i]
                     )
-                    if at_decision and exact_fill:
+                    if at_decision:
                         ibs, _, _, previous_high, previous_low, rsi = daily[day]
                         if side == 1:
                             exit_signal |= ibs >= ibs_exit or close > previous_high or rsi >= rsi_exit
@@ -177,9 +175,7 @@ class DailyIbsSwing15m(Strategy):
                     targets[i] = side
                 else:
                     manager.reset()
-            elif safe[i] and at_decision and exact_fill and not early[i]:
-                if overnight and not morning_days[day + 1]:
-                    continue
+            elif safe[i] and at_decision and not early[i]:
                 ibs, sma, atr, _, _, rsi = daily[day]
                 if not 0 < atr <= max_atr_pct * close:
                     continue
