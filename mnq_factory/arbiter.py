@@ -285,6 +285,7 @@ class SingleSlotArbiter:
             owners.append(pending_owner.name if pending_owner is not None else None)
             if i == last and owner is not None:
                 record_close(owner, day, side * (closing - entry_price) * multiplier - roundtrip_cost)
+                handlers[owner.name].on_close(i)
 
         return ArbiterResult(
             pd.Series(targets, index=bars.index, name="signals", dtype=int),

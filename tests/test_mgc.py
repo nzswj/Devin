@@ -224,3 +224,9 @@ def test_stateful_arbitration_drops_blocked_entries_and_anchors_actual_fills():
     engine2 = _BreakoutEngine(bars2, atr, enter_long2, enter_short, 1.5, params)
     result2 = arbiter.arbitrate_stateful(bars2, {"breakout": engine2})
     assert list(result2.signals) == [0, 0, 0, 1, 0, 0]
+
+    # When a position survives the final bar, on_close is still called to reset state
+    engine3 = _BreakoutEngine(bars, atr, enter_long2, enter_short, 1.5, params)
+    result3 = arbiter.arbitrate_stateful(bars, {"breakout": engine3})
+    assert list(result3.signals) == [0, 0, 0, 1, 1, 1]
+    assert not engine3._manager.is_active
