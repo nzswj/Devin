@@ -10,7 +10,7 @@ import pandas as pd
 
 from ..arbiter import ArbiterConfig, EngineOrders, EngineSpec, RollBlackoutCalendar, SingleSlotArbiter
 from ..backtest import BacktestResult, Costs, SessionRiskLimits, backtest_magnified
-from ..data import session_dates
+from ..data import contract_switches, session_dates
 from ..intraday import EXCHANGE_TZ, aggregate_minutes, dual_price_bars
 from ..metrics import yearly_capital
 from ..stops import StagedStopConfig
@@ -25,7 +25,8 @@ from .vol_channel_breakout import _is_early_close
 FAMILIES = {"PR #15": (BREAKOUT, PULLBACK), "PR #17": (MOMENTUM,), "PR #36": (OPENING,)}
 
 
-def prior_day_regimes(bars_5m: pd.DataFrame, trend_lookback_sessions: int = 20) -> pd.DataFrame:
+def prior_day_regimes(bars_5m: pd.DataFrame, trend_lookback_sessions: int = 20, *,
+                      daily_ema_period: int | None = None) -> pd.DataFrame:
     """Compute RTH efficiency, realized volatility and trend through the prior close."""
     adjusted, raw = dual_price_bars(bars_5m)
     days = session_dates(raw)
@@ -41,7 +42,17 @@ def prior_day_regimes(bars_5m: pd.DataFrame, trend_lookback_sessions: int = 20) 
     returns = change / raw_close.shift()
     vol = returns.rolling(20).std() * math.sqrt(252)
     trend = close.diff(trend_lookback_sessions) / raw_close.shift(trend_lookback_sessions)
-    return pd.DataFrame({"er20": er, "ann_vol20": vol, "trend_return": trend}).reindex(days.unique()).ffill().shift()
+    regimes = pd.DataFrame({"er20": er, "ann_vol20": vol, "trend_return": trend})
+    prior = regimes.reindex(days.unique()).ffill().shift()
+    if daily_ema_period is not None:
+        # The close-minus-EMA spread is identical on either side of a uniform
+        # roll adjustment. Keep the initial contract basis to exclude future gaps.
+        switches = contract_switches(raw)
+        roll_gap = (raw["open"] - raw["close"].shift()).where(switches, 0.0).cumsum() if switches is not None else 0.0
+        causal_close = (raw["close"] - roll_gap).loc[rth].groupby(days[rth]).last()
+        ema = causal_close.ewm(span=daily_ema_period, min_periods=daily_ema_period, adjust=False).mean()
+        prior[f"ema{daily_ema_period}_gap"] = (causal_close - ema).reindex(prior.index).shift()
+    return prior
 
 
 def expanding_vol_pause(prior_vol: pd.Series, percentile: float, min_obs: int) -> pd.Series:
@@ -77,6 +88,8 @@ class ThreeEngineArbiter1m:
     vol_pause_min_obs: int = 60
     short_require_downtrend: bool = False
     trend_lookback_sessions: int = 20
+    long_require_uptrend: bool = False
+    daily_ema_period: int | None = None
 
     def __post_init__(self) -> None:
         if self.max_losses_per_day is not None and (
@@ -93,8 +106,13 @@ class ThreeEngineArbiter1m:
             value = getattr(self, key)
             if type(value) is not int or value < 1:
                 raise ValueError(f"{key} must be a positive integer")
-        if type(self.short_require_downtrend) is not bool:
-            raise ValueError("short_require_downtrend must be a boolean")
+        for key in ("short_require_downtrend", "long_require_uptrend"):
+            if type(getattr(self, key)) is not bool:
+                raise ValueError(f"{key} must be a boolean")
+        if self.daily_ema_period is not None and (type(self.daily_ema_period) is not int or self.daily_ema_period < 2):
+            raise ValueError("daily_ema_period must be an integer of at least 2")
+        if self.long_require_uptrend and self.daily_ema_period is None:
+            raise ValueError("long_require_uptrend requires daily_ema_period")
 
     def prepare(self, bars_1m: pd.DataFrame) -> ThreeEngineSignals:
         bars_15m, bars_5m = (aggregate_minutes(bars_1m, tf) for tf in ("15m", "5m"))
@@ -108,7 +126,7 @@ class ThreeEngineArbiter1m:
         )
         orders, atr_15m = dual.orders(bars_15m)
         orders[OPENING], atr_5m = opening.orders(bars_5m)
-        regimes = prior_day_regimes(bars_5m, self.trend_lookback_sessions)
+        regimes = prior_day_regimes(bars_5m, self.trend_lookback_sessions, daily_ema_period=self.daily_ema_period)
         return ThreeEngineSignals(bars_15m, bars_5m, orders, atr_15m, atr_5m, regimes)
 
     def run(self, bars_1m: pd.DataFrame, roll_sessions, costs: Costs = Costs()) -> BacktestResult:
@@ -117,11 +135,15 @@ class ThreeEngineArbiter1m:
     def replay(self, bars_1m: pd.DataFrame, signals: ThreeEngineSignals, roll_sessions,
                costs: Costs = Costs()) -> BacktestResult:
         orders = dict(signals.orders)
-        if self.vol_pause_expanding_pct is not None or self.short_require_downtrend:
+        if self.vol_pause_expanding_pct is not None or self.short_require_downtrend or self.long_require_uptrend:
             pause = (expanding_vol_pause(signals.regimes["ann_vol20"], self.vol_pause_expanding_pct,
                                          self.vol_pause_min_obs)
                      if self.vol_pause_expanding_pct is not None else None)
-            non_downtrend = signals.regimes["trend_return"].ge(0) if self.short_require_downtrend else None
+            ema_gap = (signals.regimes[f"ema{self.daily_ema_period}_gap"]
+                       if self.daily_ema_period is not None and (self.long_require_uptrend or self.short_require_downtrend)
+                       else None)
+            non_downtrend = (signals.regimes["trend_return"].ge(0)
+                             if self.short_require_downtrend and ema_gap is None else None)
             for name, order in orders.items():
                 days = session_dates(signals.bars_5m if name == OPENING else signals.bars_15m)
                 entries = order.entries
@@ -129,6 +151,12 @@ class ThreeEngineArbiter1m:
                     entries = entries.mask(days.map(pause).fillna(False), 0)
                 if non_downtrend is not None:
                     entries = entries.mask(entries.lt(0) & days.map(non_downtrend).fillna(False), 0)
+                if ema_gap is not None:
+                    trend = days.map(ema_gap)
+                    if self.long_require_uptrend:
+                        entries = entries.mask(entries.gt(0) & ~(trend > 0), 0)
+                    if self.short_require_downtrend:
+                        entries = entries.mask(entries.lt(0) & ~(trend < 0), 0)
                 orders[name] = replace(order, entries=entries)
         if self.chop_min_er20 is not None:
             chop = session_dates(signals.bars_15m).map(signals.regimes["er20"]) < self.chop_min_er20

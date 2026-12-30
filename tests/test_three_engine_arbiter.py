@@ -13,6 +13,7 @@ from mnq_factory.strategies.three_engine_arbiter import (
 from mnq_factory.trial_ledger import TrialLedger
 from scripts import wave13_three_engine_arbiter as wave
 from scripts import wave19_pr39_audit_vol_gate as wave19
+from scripts import wave20_symmetric_daily_ema_gate as wave20
 
 
 OHLC = ["open", "high", "low", "close"]
@@ -179,6 +180,77 @@ def test_short_gate_blocks_nonnegative_trend_only_for_shorts(engine):
     assert off.trades.side.tolist() == [-1, -1, -1, -1, 1]
 
 
+def test_daily_ema_gap_matches_adjusted_rth_closes_and_is_prefix_invariant():
+    days = ("2020-11-25", "2020-11-27", "2020-11-30", "2020-12-01", "2020-12-02", "2020-12-03")
+    raw = pd.concat([
+        minutes(day, start=start, end=end, price=price)
+        for day, start, end, price in zip(
+            days, ("15:55", "12:55", "15:55", "16:00", "15:55", "15:55"),
+            ("16:05", "13:05", "16:05", "16:05", "16:05", "16:05"),
+            (1000., 1006., 1200., 1194., 1203., 1209.),
+        )
+    ])
+    raw.loc[raw["session"].ge(pd.Timestamp(days[2])), "symbol"] = "M0"
+    raw.loc[timestamp(days[1], "13:00"):timestamp(days[1], "13:04"), OHLC] += 50.
+    bars = aggregate_minutes(raw, "5m")
+
+    def gap(frame):
+        return prior_day_regimes(frame, daily_ema_period=2)["ema2_gap"]
+
+    original = gap(bars)
+    assert original.iloc[:2].isna().all()
+    assert original.iloc[2] == pytest.approx(2.)
+    assert original.iloc[3] == pytest.approx(2. / 3.)  # Roll gap must not cause a trend jump.
+    assert pd.isna(original.iloc[4])  # The previous session has only post-RTH bars.
+    assert original.iloc[5] == pytest.approx(11. / 9.)
+    for day in days[1:]:
+        first = bars.index[bars["session"].eq(pd.Timestamp(day))][0]
+        pd.testing.assert_series_equal(original.loc[:day], gap(bars.loc[:first]))
+
+
+@pytest.mark.parametrize("engine", [BREAKOUT, PULLBACK, MOMENTUM, OPENING])
+@pytest.mark.parametrize("side", [-1, 1])
+def test_ema_alignment_allows_only_strict_daily_trend_for_each_side(engine, side):
+    days = ("2020-01-06", "2020-01-07", "2020-01-08", "2020-01-09")
+    raw = _raw(*days)
+    signals = _signals(raw, {engine: [(day, "09:45", 10) for day in days]})
+    order = signals.orders[engine]
+    signals = replace(signals, orders={**signals.orders, engine: replace(order, entries=order.entries * side)},
+                      regimes=signals.regimes.assign(ema20_gap=[np.nan, 0., -1., 1.]))
+    gated = ThreeEngineArbiter1m(long_require_uptrend=True, short_require_downtrend=True, daily_ema_period=20)
+    entry_clock = "09:50" if engine == OPENING else "10:00"
+    trades = gated.replay(raw, signals, []).trades
+    assert trades.entry_date.tolist() == [timestamp(days[2 if side == -1 else 3], entry_clock)]
+    assert trades.side.tolist() == [side]
+    assert len(ThreeEngineArbiter1m().replay(raw, signals, []).trades) == len(days)
+    with pytest.raises(KeyError, match="ema50_gap"):
+        replace(gated, daily_ema_period=50).replay(raw, signals, [])
+
+
+@pytest.mark.parametrize("kwargs", [{"long_require_uptrend": 1}, {"long_require_uptrend": True},
+                                    {"daily_ema_period": 1}, {"daily_ema_period": 20.0}])
+def test_invalid_daily_ema_options(kwargs):
+    with pytest.raises(ValueError, match=next(iter(kwargs))):
+        ThreeEngineArbiter1m(**kwargs)
+
+
+def test_daily_ema_plateau_registers_integer_neighbors(tmp_path, monkeypatch):
+    ledger = TrialLedger(tmp_path / "trials.json")
+    config = ThreeEngineArbiter1m(long_require_uptrend=True, short_require_downtrend=True, daily_ema_period=20)
+    seen = []
+
+    def run(self, minutes, rolls, costs):
+        assert ledger.wave_trials(wave20.PLATEAU_WAVE) == 2
+        assert self.long_require_uptrend and self.short_require_downtrend
+        seen.append(self.daily_ema_period)
+        return type("Result", (), {"trades": pd.DataFrame({"net_pnl": [2., -1.]})})()
+
+    monkeypatch.setattr(ThreeEngineArbiter1m, "run", run)
+    plateau, _ = wave._plateau(config, 1, None, None, ledger, axes=("daily_ema_period",),
+                              wave_id=wave20.PLATEAU_WAVE)
+    assert seen == [16, 24] and plateau["fraction_pf_130"] == 1.
+
+
 @pytest.mark.parametrize("kwargs", [{"max_losses_per_day": 0}, {"max_stop_pct_of_b": -1},
                                     {"chop_min_er20": 1.1}, {"vol_regime_max_ann_vol": np.nan},
                                     {"dd_throttle_pct": 0}, {"vol_pause_expanding_pct": np.nan},
@@ -265,3 +337,45 @@ def test_wave19_seals_four_registered_trials_and_only_certifies_the_best_pass(tm
     assert ("No Wave 19 OOS evaluation" in report.read_text()) is not passes
     with pytest.raises(ValueError, match="must not be replayed"):
         wave19.run(tmp_path, report, ledger)
+
+
+@pytest.mark.parametrize("passes", [False, True])
+def test_wave20_logs_symmetric_grid_before_replay_and_keeps_oos_sealed(tmp_path, monkeypatch, passes):
+    raw = _raw(*map(str, wave.IS))
+    ledger = TrialLedger(tmp_path / "trials.json")
+    report = tmp_path / "scorecard.md"
+    evaluated, certified = [], []
+    monkeypatch.setattr(wave.wave12, "load", lambda _: (raw, ()))
+    monkeypatch.setattr(ThreeEngineArbiter1m, "prepare", lambda self, _: self.daily_ema_period)
+
+    def replay(config, minutes, period, rolls, costs):
+        assert period == config.daily_ema_period and minutes is raw
+        return config
+
+    def metrics(minutes, normal, doubled, costs, total, **kwargs):
+        assert total == ledger.total_trials == 343 and ledger.wave_trials(wave20.WAVE) == 4
+        assert normal == doubled and normal.long_require_uptrend and normal.short_require_downtrend
+        evaluated.append((normal.daily_ema_period, normal.max_stop_pct_of_b))
+        trial = len(evaluated)
+        m = {key: value for key, _, value, _, _ in wave.IS_BARS}
+        m.update(total_trials=total, without_best_year=.1, years_elapsed=4, stress_net_usd=1,
+                 trimmed={"pf": 1.1, "net_usd": 0}, return_drawdown=float(trial + 1),
+                 dsr=.8 if passes and trial in (1, 3) else .79)
+        return m
+
+    def certify(root, received, trial, config, *args, selection_m, wave_id, axes, plateau_wave):
+        assert len(evaluated) == 4 and received is ledger and selection_m == 343
+        assert wave_id == wave20.WAVE and plateau_wave == wave20.PLATEAU_WAVE
+        assert axes == (*wave.AXES, "daily_ema_period", "max_stop_pct_of_b")
+        certified.append(trial)
+        return "\nOOS hook called\n"
+
+    monkeypatch.setattr(ThreeEngineArbiter1m, "replay", replay)
+    monkeypatch.setattr(wave20, "summarize_backtests", metrics)
+    monkeypatch.setattr(wave, "_certification", certify)
+    wave20.run(tmp_path, report, ledger)
+    assert evaluated == [(20, None), (50, None), (20, .0175), (50, .0175)]
+    assert certified == ([3] if passes else [])
+    assert ("No Wave 20 OOS evaluation" in report.read_text()) is not passes
+    with pytest.raises(ValueError, match="must not be replayed"):
+        wave20.run(tmp_path, report, ledger)

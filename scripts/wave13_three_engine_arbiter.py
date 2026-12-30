@@ -125,8 +125,12 @@ def _plateau(config, trial, minutes, rolls, ledger, *, axes=None, wave_id=PLATEA
     if axes is None:
         axes = (*AXES, *(name for name in ("max_stop_pct_of_b", "chop_min_er20", "vol_regime_max_ann_vol",
                                          "dd_throttle_pct") if getattr(config, name) is not None))
-    variants = [(axis, factor, replace(config, **{axis: round(getattr(config, axis) * factor, 10)}))
-                for axis in axes for factor in (.8, 1.2)]
+    variants = []
+    for axis in axes:
+        value = getattr(config, axis)
+        for factor in (.8, 1.2):
+            neighbor = round(value * factor) if isinstance(value, int) else round(value * factor, 10)
+            variants.append((axis, factor, replace(config, **{axis: neighbor})))
     for axis, factor, variant in variants:
         notes = dict(phase="locked IS axial robustness", trial=trial, axis=axis, factor=factor,
                      parameters=asdict(variant))
@@ -255,7 +259,7 @@ def _certification(root, ledger, trial, config, before, is_results, minutes, rol
         f"PF retention **{pf_retention:.2%}** and annual-return retention **{return_retention:.2%}** (both ≥70%). "
         f"**{'Pass' if oos_target else 'Fail'}.**",
         "", "## ±20% IS axial plateau", "",
-        ("Axes: six continuous baseline engine parameters; locked structural filters are held fixed."
+        ("Only the listed axes vary; all other parameters are held fixed."
          if axes is not None else "Axes: continuous engine parameters and active continuous throttles. "
          "Integer opening range and loss-count settings are fixed."),
         "", "| Axis | Factor | Value | PF |", "|:---|---:|---:|---:|",
