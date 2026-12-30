@@ -15,7 +15,7 @@ from mnq_factory.backtest import BacktestResult, Costs, backtest
 from mnq_factory.data import contract_switches
 from mnq_factory.intraday import EXCHANGE_TZ, fetch_intraday
 from mnq_factory.metrics import parameter_variants, profit_factor, summarize_backtests
-from mnq_factory.scorecard import Scorecard, evaluate
+from mnq_factory.scorecard import Scorecard, evaluate, in_sample_statuses
 from mnq_factory.strategies.wave8_rth import Wave8UltraSelectiveRth
 
 
@@ -135,7 +135,12 @@ def evaluate_trial(root, work, trial_id):
     trials = [json.loads(line) for line in (work / "is-trials.jsonl").read_text().splitlines()]
     if [(row["trial_id"], row["params"]) for row in trials] != list(enumerate(grid(), 1)):
         raise ValueError("IS ledger must contain the complete predeclared grid")
-    params = trials[trial_id - 1]["params"]
+    trial = trials[trial_id - 1]
+    redlines = [metric for metric, status in in_sample_statuses(trial["metrics"]).items()
+                if status == "redline"]
+    if redlines:
+        raise ValueError(f"IS trial {trial_id} breached V1.2 redlines: {', '.join(redlines)}")
+    params = trial["params"]
     with (work / "locked-winner.json").open("x") as lock:
         json.dump(dict(trial_id=trial_id, params=params, is_trials=IS_TRIALS), lock, indent=2)
 
