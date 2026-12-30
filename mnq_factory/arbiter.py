@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 import math
@@ -121,6 +121,36 @@ class SingleSlotArbiter:
             if not signals.isin((-1, 0, 1)).all():
                 raise ValueError(f"signals for {name!r} must be -1, 0, or 1")
 
+        requests = {name: series.to_numpy(dtype=int) for name, series in engine_signals.items()}
+        return self._arbitrate(
+            bars, lambda i, _owner, _side, _fill_day: {name: values[i] for name, values in requests.items()},
+        )
+
+    def arbitrate_dynamic(
+        self,
+        bars: pd.DataFrame,
+        requests: Callable[[int, str | None, int, pd.Timestamp], Mapping[str, int]],
+    ) -> ArbiterResult:
+        """Read sparse requests after the previous target has filled at this bar's open.
+
+        The callback receives the bar offset, filled owner and side, and scheduled
+        next fill session. Omitted engines request flat.
+        """
+        validate_bars(bars)
+
+        def checked(i: int, owner: str | None, side: int, fill_day: pd.Timestamp) -> Mapping[str, int]:
+            decisions = requests(i, owner, side, fill_day)
+            if any(name not in self._names or value not in (-1, 0, 1) for name, value in decisions.items()):
+                raise ValueError("dynamic requests must be -1, 0, or 1 for registered engines")
+            return decisions
+
+        return self._arbitrate(bars, checked)
+
+    def _arbitrate(
+        self,
+        bars: pd.DataFrame,
+        requests: Callable[[int, str | None, int, pd.Timestamp], Mapping[str, int]],
+    ) -> ArbiterResult:
         config = self._config
         count_limits = config.group_max_daily_losses or {}
         dollar_limits = config.group_loss_halt_dollars or {}
@@ -154,7 +184,6 @@ class SingleSlotArbiter:
         sessions = session_dates(bars)
         calendar = config.blackout_calendar
         blackout_days = {day for day in sessions.unique() if calendar and calendar.is_blackout(day)}
-        requests = {name: series.to_numpy(dtype=int) for name, series in engine_signals.items()}
         targets: list[int] = []
         owners: list[str | None] = []
         owner = pending_owner = None
@@ -172,14 +201,15 @@ class SingleSlotArbiter:
             side = target
 
             fill_day = sessions[i + 1] if i < last else day
+            decisions = requests(i, owner.name if owner is not None else None, side, fill_day)
             blackout = day in blackout_days or fill_day in blackout_days
             target, pending_owner = 0, None
             if owner is not None:
-                if requests[owner.name][i] == side and not (blackout and config.flatten_on_blackout):
+                if decisions.get(owner.name, 0) == side and not (blackout and config.flatten_on_blackout):
                     target, pending_owner = side, owner
             elif not blackout:
                 for engine in self._engines:
-                    request = requests[engine.name][i]
+                    request = decisions.get(engine.name, 0)
                     cap = engine.max_trades_per_day
                     if (
                         request
