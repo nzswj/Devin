@@ -13,7 +13,7 @@ from qc_algorithm.main import (
     Decision, FifteenMinuteSignals, MnqFeeModel, MnqSlippageModel, OpeningHourEodRunner,
     SingleSlotArbiter, StagedStopManager,
 )
-from scripts.verify_qc_reproduction import load, match
+from scripts.verify_qc_reproduction import load, match, verify
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,3 +155,22 @@ def test_verifier_qc_aliases_one_to_one_and_bad_csv(tmp_path):
     result = run_verifier(path)
     assert result.returncode == 1
     assert "expected a closed-trades CSV" in result.stderr
+
+
+@pytest.mark.parametrize(("long", "short"), [("0", "1"), ("0.0", "1.0"), ("1", "-1"), ("1.0", "-1.0")])
+def test_verifier_numeric_directions(tmp_path, long, short):
+    local = tmp_path / "local.csv"
+    qc = tmp_path / "qc.csv"
+    rows = (
+        ("2020-01-07T15:00:00Z", "2020-01-07T15:15:00Z", 80),
+        ("2020-01-07T15:30:00Z", "2020-01-07T15:45:00Z", -20),
+    )
+    for path, directions in ((local, ("Long", "Short")), (qc, (long, short))):
+        with path.open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("Entry Time", "Exit Time", "Direction", "ProfitLoss"))
+            for (entry, exit_time, pnl), side in zip(rows, directions):
+                writer.writerow((entry, exit_time, side, pnl))
+    qc_trades = load(qc)
+    assert [trade[1] for trade in qc_trades] == [1, -1]
+    assert verify(load(local), qc_trades, 300)

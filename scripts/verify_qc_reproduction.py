@@ -46,16 +46,21 @@ def load(path):
         fees = column("totalfees", "fees", "fee", "commission", "commissions")
         if not all((entry, exit_time, direction, net or gross)):
             raise ValueError(f"{path}: expected a closed-trades CSV with entry, exit, direction and P&L")
+        rows = [(reader.line_num, row) for row in reader]
+        directions = {(row[direction] or "").strip() for _, row in rows}
+        lean_enum = bool(directions & {"0", "0.0"}) and not directions & {"-1", "-1.0"}
+        longs = {"long", "buy", "+1"} | ({"0", "0.0"} if lean_enum else {"1", "1.0"})
+        shorts = {"short", "sell", "-1", "-1.0"} | ({"1", "1.0"} if lean_enum else set())
         trades = []
-        for row in reader:
+        for line, row in rows:
             try:
                 start = timestamp(row[entry])
                 if timestamp(row[exit_time]) < start:
                     raise ValueError("exit precedes entry")
                 side = row[direction].strip().lower()
-                if side in ("long", "buy", "+1", "1", "1.0"):
+                if side in longs:
                     side = 1
-                elif side in ("short", "sell", "-1", "-1.0"):
+                elif side in shorts:
                     side = -1
                 else:
                     raise ValueError(f"unknown direction: {side!r}")
@@ -64,7 +69,7 @@ def load(path):
                     pnl -= abs(money(row[fees]))
                 trades.append((start, side, pnl))
             except (AttributeError, TypeError, ValueError, InvalidOperation) as exc:
-                raise ValueError(f"{path}:{reader.line_num}: {exc}") from exc
+                raise ValueError(f"{path}:{line}: {exc}") from exc
     return sorted(trades, key=lambda trade: trade[0])
 
 
