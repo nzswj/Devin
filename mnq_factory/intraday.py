@@ -13,9 +13,24 @@ from .data import MNQ_LAUNCH, OHLC, contract_switches, validate_bars
 
 
 EXCHANGE_TZ = "America/New_York"
-MINUTES = {"1m": 1, "5m": 5, "15m": 15, "60m": 60, "4h": 240}
+MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, "4h": 240}
 INTRADAY_TIMEFRAMES = tuple(MINUTES)
 OHLCV = [*OHLC, "volume"]
+
+
+def back_adjust_bars(bars: pd.DataFrame) -> pd.DataFrame:
+    """Close each contract gap by shifting earlier OHLC to the latest contract's basis."""
+    adjusted = bars.copy()
+    switches = contract_switches(bars)
+    if switches is not None and switches.any():
+        gaps = (bars["open"] - bars["close"].shift()).where(switches, 0.0)
+        offsets = gaps.shift(-1, fill_value=0.0).iloc[::-1].cumsum().iloc[::-1]
+        adjusted[OHLC] = bars[OHLC].add(offsets, axis=0)
+    return adjusted
+
+
+def dual_price_bars(bars: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return back_adjust_bars(bars), bars
 
 
 class IntradayProvider(Protocol):
@@ -221,6 +236,22 @@ def fetch_intraday(
         raise ValueError("input bars must be aligned to their timeframe from the 18:00 ET session open")
     raw["session"] = sessions
     validate_bars(raw)
+    raw.attrs["filtered_out_of_session"] = int((in_range & ~trading).sum())
+    return _aggregate(raw, timeframe, sessions, elapsed)
+
+
+def aggregate_minutes(bars: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+    """Aggregate normalized 1m bars without combining contracts inside a bucket."""
+    validate_bars(bars)
+    if timeframe not in MINUTES or "session" not in bars or bars.attrs.get("timeframe", "1m") != "1m":
+        raise ValueError("aggregation requires normalized 1m bars and a supported timeframe")
+    sessions = pd.DatetimeIndex(bars["session"])
+    et = bars.index.tz_convert(EXCHANGE_TZ).tz_localize(None)
+    elapsed = (et - (sessions - pd.Timedelta(hours=6))) // pd.Timedelta(minutes=1)
+    return _aggregate(bars.copy(), timeframe, sessions, elapsed)
+
+
+def _aggregate(raw, timeframe, sessions, elapsed):
     bucket_size = pd.Timedelta(minutes=MINUTES[timeframe])
     bucket = (sessions - pd.Timedelta(hours=6)
               + (elapsed // MINUTES[timeframe]) * bucket_size)
@@ -239,7 +270,7 @@ def fetch_intraday(
         if column in raw:
             aggregation[column] = "first"
     output = raw.groupby("bucket").agg(aggregation).rename_axis("timestamp")
-    output.attrs.update(timeframe=timeframe, filtered_out_of_session=int((in_range & ~trading).sum()))
+    output.attrs.update(timeframe=timeframe, filtered_out_of_session=raw.attrs.get("filtered_out_of_session", 0))
     if switches is not None:
         output.attrs["roll_jumps"] = output.attrs["instrument_switches"] = int(switches.sum())
     return output

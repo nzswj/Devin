@@ -6,7 +6,7 @@ import pandas as pd
 
 from .backtest import Costs
 from .data import contract_switches, session_dates
-from .metrics import calculate_metrics
+from .metrics import calculate_metrics, is_passes_redlines
 from .strategy import Strategy
 
 
@@ -60,6 +60,10 @@ def evaluate(metrics: dict, qc: QCReproduction | None = None) -> tuple[dict, dic
     m = metrics
     plateau, oos, trimmed = m["plateau"], m["oos"], m["trimmed"]
     after = oos["out_of_sample"]
+    before = oos.get("in_sample")
+    is_blocked = oos.get("is_gate_passed") is False or (
+        before is not None and not is_passes_redlines(before)[0]
+    )
     plateau_pass = _ge(plateau["fraction_pf_130"], 0.7) and not plateau["isolated"]
     oos_pass = _ge(oos["pf_retention"], 0.7) and _ge(oos["return_retention"], 0.7)
 
@@ -94,7 +98,7 @@ def evaluate(metrics: dict, qc: QCReproduction | None = None) -> tuple[dict, dic
             _ge(plateau["fraction_pf_140"], 0.8) and plateau["no_axial_cliff"], False,
         ),
         "oos": _status(
-            after is None or after["pf"] < 1 or after["annual_return"] <= 0,
+            is_blocked or after is None or after["pf"] < 1 or after["annual_return"] <= 0,
             oos_pass,
             oos_pass and qc is not None and qc.passes,
             _ge(oos["pf_retention"], 0.7 * 0.95) and _ge(oos["return_retention"], 0.7 * 0.95),
@@ -220,8 +224,9 @@ class Scorecard:
         ]
         if self.instrument_switches:
             result[3:3] = [
-                f"Data warning: {self.instrument_switches:,} instrument switches in unadjusted data. "
-                "Roll gaps are excluded from execution P&L but remain in raw prices used by indicators.", "",
+                f"Data: {self.instrument_switches:,} instrument switches. "
+                "Roll gaps are excluded from execution P&L. "
+                "Indicators use back-adjusted prices; execution and benchmark B use raw prices.", "",
             ]
         values = {
             "annual_return": f"{m['annual_return']:.2%} (monthly {m['monthly_return']:.2%})",
@@ -275,6 +280,8 @@ class Scorecard:
                               f"| {sample['pf']:.2f} | {sample['annual_return']:.2%} |")
             else:
                 result.append(f"| {label} | Not available | — | — | — |")
+        if failures := oos.get("is_redline_failures"):
+            result.extend(["", "OOS blocked by IS redlines: " + ", ".join(failures) + "."])
         result.extend(["", "## Yearly benchmarks", "", "| Year | B (USD) | Net return / B |", "|---|---:|---:|"])
         for year in m["annual"]:
             result.append(f"| {year['year']} | {year['capital_usd']:,.2f} | {year['return']:.2%} |")
@@ -289,8 +296,10 @@ def score(
     trials: int | None = None,
     in_sample_fraction: float = 0.7,
     qc: QCReproduction | None = None,
+    *,
+    bars_1m: pd.DataFrame | None = None,
 ) -> Scorecard:
-    metrics = calculate_metrics(bars, strategy, costs, trials, in_sample_fraction)
+    metrics = calculate_metrics(bars, strategy, costs, trials, in_sample_fraction, bars_1m=bars_1m)
     statuses, gates, verdict = evaluate(metrics, qc)
     sources = bars["source"].value_counts().to_dict() if "source" in bars else {}
     sessions = session_dates(bars)

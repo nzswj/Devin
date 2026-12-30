@@ -21,10 +21,12 @@ and roll fills/costs are not modeled. Proxy volume is NQ volume, not MNQ volume.
 Date-keyed CSVs are cached locally by default; use `--no-cache` to refresh without
 reading or writing the cache.
 
-For intraday backtests, use `--timeframe 1m`, `5m`, `15m`, `60m`, or `4h` and choose
+For intraday backtests, use `--timeframe 1m`, `5m`, `15m`, `30m`, `60m`, or `4h` and choose
 `--provider local` or `--provider databento`. See the
 [intraday data guide](mnq_factory/DATA_SOURCES.md) for setup, file formats and
-limitations on using raw continuous-contract scores for acceptance.
+limitations. Future waves use the 1m magnifier: it is automatic with a 1m
+source and `5m`, `15m`, or `30m` CLI signal bars. Pre-aggregated exports
+and other timeframes remain available for historical comparisons only.
 
 ## Plug in a strategy
 
@@ -82,17 +84,21 @@ their costs use the same commission and slippage debit as ordinary exits.
 
 ## Conventions and limits
 
-- Targets execute at the next session's open. Positions are marked daily, and
+- Targets execute at the next bar's open (its first observed minute for
+  magnified execution). Positions are marked daily, and
   any residual position is liquidated at the last close. The default costs
   (USD 0.62 commission and one 0.25-point tick per side) can be overridden with
   the broker's actual costs; the stress run doubles both inputs.
-- The year’s first session close × USD 2/point × 20% sets B. Daily dollar P&L
+- The prior year's last raw close × USD 2/point × 20% sets B. Use the first
+  raw open for the first year only. No first trading session is omitted. Daily dollar P&L
   divided by that year's B is added without compounding. Annualization divides
   the cumulative normalized return by elapsed calendar years; monthly average
   is 1/12 of that. Sharpe uses 252 sessions/year. Recovery is measured from the
   peak date; an open drawdown is measured through the last session.
 - Report all TV and previous Python trials plus the current baseline in
   `--trials`; the scorer adds every additional distinct grid trial run here.
+  Use one persistent `TrialLedger` for the waves and carry forward its
+  cumulative count; effective trial counts are supplementary to cumulative DSR.
   Without that input gate 7 fails. DSR uses daily skew/excess kurtosis and an
   iid zero-Sharpe null estimate of trial Sharpe dispersion, because the trial
   count alone does not supply observed dispersion. It does not correct for
@@ -102,7 +108,8 @@ their costs use the same commission and slippage debit as ordinary exits.
   has no single-parameter neighbor with PF ≥ 1.30. A 王牌 plateau requires no
   such neighbor below 1.30.
 - The default 70/30 chronological holdout runs each segment from flat, with
-  both using the original year's B. Signals can warm up on earlier bars. The
+  both using the original year's B. Failing the IS redlines blocks OOS replay.
+  Signals can warm up on earlier bars. The
   pipeline does not tune the baseline parameters, enforce plugin causality,
   or verify whether the caller used the OOS period in earlier tuning.
 - QuantConnect status is pending without independent evidence. Pending QC

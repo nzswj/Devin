@@ -1,11 +1,15 @@
 from datetime import date
+import json
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from mnq_factory.backtest import Costs
+from mnq_factory.intraday import aggregate_minutes
 from mnq_factory.strategies.wave7_rth import Wave7Rth
+from mnq_factory.trial_ledger import TrialLedger
+from scripts import wave7
 
 
 @pytest.fixture
@@ -33,6 +37,35 @@ def test_momentum_is_one_capped_rth_trade_and_flattens_before_1555(rth):
     assert orders.stop.iloc[83] == 9976.25
     assert (trade.entry_price - orders.stop.iloc[83]) * 2 + 2 * Costs().per_side < 4000 * .0125
     assert orders.side.iloc[76] == 0
+
+
+def test_preknown_first_year_b_allows_first_trading_session(rth):
+    first_day = rth.iloc[:77].copy()
+    first_day.loc[first_day.index[5], ["high", "close"]] = 10060
+    first_day.loc[first_day.index[6]:, "low"] = 9990
+    trade, = Wave7Rth("momentum", .0125, .8, 0).run(first_day, ()).trades.itertuples()
+    assert trade.entry_date == first_day.index[6]
+
+
+def test_wave7_refuses_to_load_oos_after_failed_is(rth, tmp_path, monkeypatch):
+    config = vars(wave7.CENTERS[0])
+    (tmp_path / "locked-winner.json").write_text(json.dumps(dict(trial=1, config=config, n=1)))
+    (tmp_path / "is-trials.jsonl").write_text(json.dumps(dict(config=config, center=True)))
+    ledger = TrialLedger(tmp_path / "trials.json")
+    ledger.record_wave("wave7", "wave7_rth", 1)
+    monkeypatch.setattr(wave7, "aggregate_minutes", lambda minutes, timeframe: rth)
+    def historical(minutes, bars, rolls, config, capital):
+        runner = Wave7Rth(**vars(config))
+        return runner.run(rth, (), wave7.COSTS), runner.run(rth, (), wave7.COSTS.doubled())
+
+    def unexpected_load(*_):
+        pytest.fail("failed IS must not load the OOS data")
+
+    monkeypatch.setattr(wave7, "simulations", historical)
+    monkeypatch.setattr(wave7, "load", unexpected_load)
+    with pytest.raises(ValueError, match="OOS blocked by IS redlines"):
+        wave7.evaluate_winner(tmp_path, rth, (), tmp_path, ledger)
+    assert not (tmp_path / "oos-result.json").exists()
 
 
 def test_bracket_hit_does_not_reenter(rth):
@@ -72,6 +105,23 @@ def test_unscheduled_roll_exits_old_contract_and_does_not_reenter(rth):
     trade, = strategy.run(rth, ()).trades.itertuples()
     assert trade.exit_date == rth.index[99]
     assert trade.exit_price == rth.close.iloc[99]
+
+
+def test_aggregated_split_rollover_bucket_does_not_reject_wave7(rth):
+    minutes = rth.copy()
+    minutes.attrs["timeframe"] = "1m"
+    roll = minutes.index[100] + pd.Timedelta(minutes=2)
+    minutes.loc[roll] = minutes.iloc[100]
+    minutes = minutes.sort_index()
+    minutes.loc[roll:, "symbol"] = "MNQM4"
+    bars = aggregate_minutes(minutes, "5m")
+    assert roll in bars.index
+    strategy = Wave7Rth("momentum", .0125, .8, 3)
+    trade, = strategy.run(bars, (), bars_1m=minutes).trades.itertuples()
+    assert trade.exit_date == minutes.index[100]
+    assert strategy.run(bars, [date(2024, 1, 3)], bars_1m=minutes).trades.empty
+    with pytest.raises(ValueError, match="5m-aligned"):
+        strategy.orders(bars.assign(symbol="MNQH4"), ())
 
 
 def test_compression_pullback_uses_session_vwap_and_can_trade(rth):
