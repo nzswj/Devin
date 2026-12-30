@@ -8,7 +8,7 @@ from mnq_factory.backtest import Costs, backtest
 from mnq_factory.metrics import profit_factor
 from mnq_factory.strategies.daily_ibs_swing_15m import DailyIbsSwing15m
 
-from research_daily_ibs_is import load_is_bars, roll_crossings, summarize
+from research_daily_ibs_is import load_is_bars, load_is_roll_dates, roll_crossings, summarize
 
 
 def structural_trials():
@@ -30,6 +30,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bars", type=Path)
     parser.add_argument("previous_ledger", type=Path)
+    parser.add_argument("--roll-dates", type=Path, help="defaults to mnq_roll_dates.csv beside the bars")
     args = parser.parse_args()
     prior = json.loads(args.previous_ledger.read_text(encoding="utf-8"))
     prior_trials = prior["trials"]
@@ -47,7 +48,7 @@ def main():
     if sample != tuple(prior[k] for k in ("bars", "sessions", "first_session", "last_session")):
         raise ValueError("IS sample does not match the prior ledger")
     costs = Costs()
-    strategy = DailyIbsSwing15m()
+    strategy = DailyIbsSwing15m(load_is_roll_dates(args.roll_dates or args.bars.with_name("mnq_roll_dates.csv")))
     ledger = []
     for number, params in enumerate(grid, start=10):
         signals = strategy.generate_signals(bars, params)

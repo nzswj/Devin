@@ -38,6 +38,15 @@ def load_is_bars(path):
     return bars
 
 
+def load_is_roll_dates(path):
+    with path.open(newline="", encoding="utf-8") as stream:
+        rows = csv.DictReader(stream)
+        next(rows)  # The first record labels the starting contract.
+        return [
+            row["ts"] for row in takewhile(lambda row: row["ts"] < "2024-01-01", rows)
+        ]
+
+
 def summarize(bars, result, trials):
     capital = yearly_capital(bars)
     returns = daily_returns(result, capital)
@@ -87,8 +96,9 @@ def roll_crossings(bars, trades):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bars", type=Path)
+    parser.add_argument("--roll-dates", type=Path, help="defaults to mnq_roll_dates.csv beside the bars")
     args = parser.parse_args()
-    strategy = DailyIbsSwing15m()
+    strategy = DailyIbsSwing15m(load_is_roll_dates(args.roll_dates or args.bars.with_name("mnq_roll_dates.csv")))
     center = dict(strategy.default_params)
     grid = [center, *parameter_variants(center, strategy.primary_params)]
     n_is = len(grid)

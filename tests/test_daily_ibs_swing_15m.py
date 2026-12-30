@@ -72,13 +72,11 @@ def test_roll_exit_fills_before_switch(bars, mode):
     frame = pd.concat([bars, extra])
     if mode == "symbol":
         frame["symbol"] = ["old"] * 8 + ["new"]
-        strategy = DailyIbsSwing15m()
-    else:
-        strategy = DailyIbsSwing15m(roll_dates=[date(2023, 3, 14)])
+    strategy = DailyIbsSwing15m(roll_dates=[date(2023, 3, 14)])
     frame.loc[frame.index[6], "close"] = 121
     trade = backtest(frame, targets(frame, strategy)).trades.iloc[0]
-    assert trade.exit_date == frame.index[7] < frame.index[8]
-    assert trade.exit_price == 127
+    assert trade.exit_date == frame.index[6] < frame.index[8]
+    assert trade.exit_price == 121
 
 
 def test_early_close_blocks_entry_but_allows_recovery_exit(bars):

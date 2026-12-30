@@ -16,23 +16,21 @@ from .vol_channel_breakout import EARLY_FLAT_SIGNAL, FLAT_SIGNAL, RTH_OPEN, _is_
 
 
 def _roll_blackout(
-    bars: pd.DataFrame, sessions: pd.DatetimeIndex, roll_dates: frozenset[date] | None,
+    sessions: pd.DatetimeIndex, roll_dates: frozenset[date] | None,
 ) -> np.ndarray:
-    if "symbol" in bars:
-        symbols = bars["symbol"]
-        if symbols.isna().any() or symbols.eq("").any():
-            raise ValueError("roll handling requires a symbol on every bar")
-        switched = symbols.ne(symbols.shift()).to_numpy(dtype=bool)
-        switched[0] = False
-        return sessions.isin(sessions[switched])
     if roll_dates is not None:
-        # The manifest dates refer to UTC, not to Globex session labels.
-        # The next calendar day's session can start on the manifest date.
-        dates = roll_dates | {day + timedelta(days=1) for day in roll_dates}
-        return np.isin(sessions.date, list(dates))
-    calendar = RollBlackoutCalendar.quarterly_cme_equity_rolls(
-        sessions[0].year, sessions[-1].year,
-    )
+        dates = set()
+        for day in roll_dates:
+            previous = day - timedelta(days=1)
+            while previous.weekday() >= 5:
+                previous -= timedelta(days=1)
+            # UTC switch dates can fall in the following Globex session.
+            dates.update((previous, day, day + timedelta(days=1)))
+        calendar = RollBlackoutCalendar(dates)
+    else:
+        calendar = RollBlackoutCalendar.quarterly_cme_equity_rolls(
+            sessions[0].year, sessions[-1].year,
+        )
     dates = [day for day in sessions.unique() if calendar.is_blackout(day)]
     return sessions.isin(dates)
 
@@ -82,7 +80,7 @@ class DailyIbsSwing15m(Strategy):
     primary_params = ("ibs_entry", "ibs_exit")
 
     def __init__(self, roll_dates: Iterable[date] | None = None) -> None:
-        """Use per-bar symbols when present, else supplied UTC switch dates (no initial seed)."""
+        """Use planned UTC switch dates (no initial contract seed), else quarterly dates."""
         self._roll_dates = (
             None if roll_dates is None else frozenset(pd.Timestamp(day).date() for day in roll_dates)
         )
@@ -137,10 +135,7 @@ class DailyIbsSwing15m(Strategy):
         daily = _daily_signals(bars, sessions, minutes, decision, params)
         daily = daily.reindex(days)[["ibs", "sma", "atr", "previous_high", "previous_low", "rsi"]].to_numpy()
 
-        blocked = _roll_blackout(bars, sessions, self._roll_dates)
-        # A flat target must execute while the expiring contract is still quoted.
-        extended = np.r_[blocked, False, False]
-        safe = ~(extended[:-2] | extended[1:-1] | extended[2:])
+        safe = ~_roll_blackout(sessions, self._roll_dates)
         next_same_day = np.r_[day_id[1:] == day_id[:-1], False]
         next_quarter = np.r_[utc[1:] - utc[:-1] == pd.Timedelta(minutes=15), False]
         morning_exit = (minutes == RTH_OPEN - 15) & next_same_day & next_quarter
