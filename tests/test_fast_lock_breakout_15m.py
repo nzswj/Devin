@@ -71,7 +71,8 @@ def test_targets_do_not_use_later_bars():
 ])
 def test_rth_and_early_close_flatten_at_next_open(day, last, flat):
     bars = bars_for(day, last)
-    targets = signals(bars)
+    overrides = {day.date(): time(13)} if last == "13:00" else None
+    targets = signals(bars, FastLockBreakout15m(early_close_last_bars=overrides))
     flat_stamp = stamp(day, flat)
     assert targets.loc[flat_stamp - pd.Timedelta(minutes=15)] == 1
     assert not targets.loc[flat_stamp:].any()
@@ -81,6 +82,17 @@ def test_rth_and_early_close_flatten_at_next_open(day, last, flat):
     assert trade.exit_date == stamp(day, last)
     assert trade.entry_price == trade.exit_price == 105
     assert trade.net_pnl == pytest.approx(-2 * Costs().per_side)
+
+
+@pytest.mark.parametrize("last", ["12:45", "13:00"])
+def test_default_holiday_exit_works_with_either_last_bar(last):
+    day = pd.Timestamp("2023-11-24")
+    bars = bars_for(day, last)
+    targets = signals(bars)
+    assert targets.at[stamp(day, "12:15")] == 1
+    assert not targets.loc[stamp(day, "12:30"):].any()
+    trade, = backtest(bars, targets).trades.itertuples(index=False)
+    assert trade.exit_date == stamp(day, "12:45")
 
 
 def test_blackout_has_no_trade_and_previous_session_is_flat():

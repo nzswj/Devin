@@ -13,9 +13,6 @@ from ..strategy import Strategy, register_strategy
 from .vol_channel_breakout import RTH_OPEN, _is_early_close
 
 
-_LATE_HOLIDAY_BARS = frozenset(map(date.fromisoformat, (
-    "2020-11-27", "2020-12-24", "2021-11-26", "2022-11-25", "2023-07-03", "2023-11-24",
-)))
 _BAR = pd.Timedelta(minutes=15)
 
 
@@ -60,8 +57,6 @@ class FastLockBreakout15m(Strategy):
         stamp = self._early_last_bars.get(day)
         if stamp is not None:
             return stamp.hour * 60 + stamp.minute
-        if day in _LATE_HOLIDAY_BARS:
-            return 13 * 60
         return 12 * 60 + 45 if _is_early_close(day) else 15 * 60 + 45
 
     def generate_signals(self, bars: pd.DataFrame, params: Mapping[str, int | float]) -> pd.Series:
