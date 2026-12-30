@@ -58,6 +58,10 @@ class _EngineReplayOrders:
     reward_r: float | None
     exits: np.ndarray | None
     exit_if_unprofitable: np.ndarray | None
+    decision_rows: np.ndarray
+    decision_close: np.ndarray
+    entry_allowed: np.ndarray | None
+    atr: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -65,12 +69,43 @@ class _MagnifiedEntries:
     state: "_ArbiterState"
     sessions: pd.DatetimeIndex
     requests: Mapping[str, _EngineReplayOrders]
-    decision_rows: np.ndarray
-    decision_close: np.ndarray
+    decision_ready: np.ndarray
     flatten: np.ndarray
     entry_allowed: np.ndarray
     new_session: np.ndarray
     stop_managers: Mapping[str, StagedStopManager]
+
+
+@dataclass(frozen=True)
+class SessionRiskLimits:
+    benchmark: float
+    max_losses: int | None = None
+    max_stop_pct: float | None = None
+
+
+class _ReplayRisk:
+    def __init__(self, limits: Mapping[pd.Timestamp, SessionRiskLimits], dd_throttle_pct: float | None):
+        self.limits = limits
+        self.dd_throttle_pct = dd_throttle_pct
+        self.equity = self.peak = 0.
+        self.losses = 0
+        self.benchmark = 1.
+
+    def start_session(self, day: pd.Timestamp, prior_pnl: float) -> None:
+        self.equity += prior_pnl / self.benchmark
+        self.peak = max(self.peak, self.equity)
+        limits = self.limits[day]
+        self.benchmark = limits.benchmark
+        self.losses = 0
+        self.max_losses = limits.max_losses
+        cap = limits.max_stop_pct
+        if self.dd_throttle_pct is not None and self.peak - self.equity >= self.dd_throttle_pct:
+            self.max_losses = 1
+            cap = min(cap, 0.015) if cap is not None else 0.015
+        self.max_risk = math.inf if cap is None else cap * self.benchmark / MULTIPLIER
+
+    def can_enter(self, risk: float) -> bool:
+        return risk <= self.max_risk and (self.max_losses is None or self.losses < self.max_losses)
 
 
 def _resting_prices(prices: pd.Series | None, index: pd.Index, name: str) -> np.ndarray:
@@ -130,6 +165,10 @@ def backtest_magnified(
     flatten_at: time | None = None,
     engine_stop_configs: Mapping[str, StagedStopConfig] | None = None,
     no_new_entry_after: time | None = None,
+    engine_signal_bars: Mapping[str, pd.DataFrame] | None = None,
+    engine_atrs: Mapping[str, pd.Series] | None = None,
+    session_risk_limits: Mapping[pd.Timestamp, SessionRiskLimits] | None = None,
+    dd_throttle_pct: float | None = None,
 ) -> BacktestResult:
     """Replay raw 1m bars; signal bars use opening timestamps like fetch_intraday.
 
@@ -141,42 +180,53 @@ def backtest_magnified(
     Each request is eligible once, at the next consecutive bucket's open.
     Brackets are set from the actual fill. Entry and flatten deadlines are
     independent ET times; owner exit requests execute at the next bucket open.
+    Engines may use their own native bucket clock and ATR in the same replay.
     """
     validate_bars(bars_1m)
-    validate_bars(signal_bars)
-    minute_index, signal_index = bars_1m.index, signal_bars.index
-    if "session" not in bars_1m or "session" not in signal_bars:
+    minute_index = bars_1m.index
+    if "session" not in bars_1m:
         raise ValueError("magnified execution requires Globex session bars")
     if bars_1m.attrs.get("timeframe", "1m") != "1m" or (
         not minute_index.equals(minute_index.floor("min"))
     ):
         raise ValueError("execution bars must be aligned to one minute")
-    timeframe = signal_bars.attrs.get("timeframe")
-    if timeframe is not None and timeframe not in ("5m", "15m", "30m"):
-        raise ValueError("signal timeframe must be 5m, 15m or 30m")
+    sessions = session_dates(bars_1m)
 
-    bucket = signal_index.searchsorted(minute_index, side="right") - 1
-    signal_sessions, sessions = session_dates(signal_bars), session_dates(bars_1m)
-    matched = (bucket >= 0) & (signal_sessions.take(bucket) == sessions)
-    if timeframe is not None:
-        matched &= minute_index < signal_index.take(bucket) + pd.Timedelta(minutes=MINUTES[timeframe])
-    if len(np.unique(bucket[matched])) != len(signal_index):
-        raise ValueError("every signal bar must contain at least one execution minute")
-    first_minute = np.flatnonzero(matched & np.r_[True, bucket[1:] != bucket[:-1]])
+    def align(bars):
+        validate_bars(bars)
+        if "session" not in bars:
+            raise ValueError("magnified execution requires Globex session bars")
+        index, timeframe = bars.index, bars.attrs.get("timeframe")
+        if timeframe is not None and timeframe not in ("5m", "15m", "30m"):
+            raise ValueError("signal timeframe must be 5m, 15m or 30m")
+        signal_sessions = session_dates(bars)
+        bucket = index.searchsorted(minute_index, side="right") - 1
+        matched = (bucket >= 0) & (signal_sessions.take(bucket) == sessions)
+        if timeframe is not None:
+            matched &= minute_index < index.take(bucket) + pd.Timedelta(minutes=MINUTES[timeframe])
+        if len(np.unique(bucket[matched])) != len(index):
+            raise ValueError("every signal bar must contain at least one execution minute")
+        first = np.flatnonzero(matched & np.r_[True, bucket[1:] != bucket[:-1]])
+        return index, timeframe, signal_sessions, bucket, matched, first
+
+    primary = align(signal_bars)
+    signal_index, timeframe, _, bucket, _, first_minute = primary
     targets = np.full(len(minute_index), np.nan)
 
-    def expand(values, name, *, lag=False):
+    def expand(values, name, *, lag=False, alignment=primary):
+        index, _, _, bucket, matched, _ = alignment
         if values is not None and isinstance(values, pd.Series) and values.index.equals(minute_index):
             return _resting_prices(values, minute_index, name)
         if lag and isinstance(values, pd.Series):
             values = values.shift()
-        levels = _resting_prices(values, signal_index, name)
+        levels = _resting_prices(values, index, name)
         return np.where(matched, levels[bucket], np.nan)
 
     stops = expand(stop_price, "stop_price")
     limits = expand(target_price, "target_price")
     entries = None
     staged = None
+    replay_risk = None
     if arbiter is not None:
         if signals is not None or any(level is not None for level in (stop_price, target_price, initial_stop_price)):
             raise ValueError("arbiter mode uses engine orders instead of signals or absolute brackets")
@@ -188,7 +238,12 @@ def backtest_magnified(
             not isinstance(no_new_entry_after, time) or no_new_entry_after.tzinfo is not None
         ):
             raise ValueError("no_new_entry_after must be a timezone-naive ET time")
-        state = arbiter._new_state(signal_index, {name: order.entries for name, order in engine_orders.items()})
+        native_bars = engine_signal_bars or {}
+        native_atrs = engine_atrs or {}
+        if not (native_bars.keys() | native_atrs.keys()) <= engine_orders.keys():
+            raise ValueError("native signal bars and ATRs must map registered engines")
+        state = arbiter._new_state(signal_index, {name: order.entries for name, order in engine_orders.items()},
+                                   engine_indexes={name: bars.index for name, bars in native_bars.items()})
         stop_configs = engine_stop_configs or {}
         if not stop_configs.keys() <= engine_orders.keys() or any(
             not isinstance(config, StagedStopConfig) for config in stop_configs.values()
@@ -197,30 +252,13 @@ def backtest_magnified(
         if staged_stop_config is None and engine_orders.keys() - stop_configs.keys():
             raise ValueError("arbiter mode requires staged stops for every engine")
 
-        def exit_flags(flags, name):
+        def exit_flags(flags, name, index):
             if flags is None:
                 return None
-            if not isinstance(flags, pd.Series) or not flags.index.equals(signal_index) or not flags.isin((0, 1)).all():
+            if not isinstance(flags, pd.Series) or not flags.index.equals(index) or not flags.isin((0, 1)).all():
                 raise ValueError(f"{name} must be boolean and aligned to the signal bars")
             return flags.to_numpy(dtype=bool)
 
-        requests = {}
-        for name, order in engine_orders.items():
-            sides = order.entries.to_numpy(dtype=int)
-            risk = _resting_prices(order.risk_points, signal_index, f"{name} risk_points")
-            if np.isnan(risk[sides != 0]).any():
-                raise ValueError(f"{name} risk_points required for each entry")
-            requests[name] = _EngineReplayOrders(
-                sides, risk, order.reward_r, exit_flags(order.exits, f"{name} exits"),
-                exit_flags(order.exit_if_unprofitable, f"{name} exit_if_unprofitable"),
-            )
-        available = first_minute[bucket[first_minute] > 0]
-        current = bucket[available]
-        previous = current - 1
-        adjacent = (signal_index.take(current) - signal_index.take(previous)) == pd.Timedelta(minutes=MINUTES[timeframe])
-        eligible = adjacent & (signal_sessions.take(current) == signal_sessions.take(previous))
-        decision_rows = np.full(len(minute_index), -1, dtype=int)
-        decision_rows[available[eligible]] = previous[eligible]
         local = minute_index.tz_convert(EXCHANGE_TZ)
         clock = local.hour * 3600 + local.minute * 60
 
@@ -228,14 +266,61 @@ def backtest_magnified(
             return deadline.hour * 3600 + deadline.minute * 60 + deadline.second + deadline.microsecond / 1e6
 
         allowed = clock < seconds(no_new_entry_after) if no_new_entry_after is not None else np.ones(len(clock), bool)
+        clocks = {id(signal_bars): primary}
+        decisions = {}
+        expanded_atrs = {}
+        requests = {}
+        decision_ready = np.zeros(len(clock), dtype=bool)
+        for engine in state.engines:
+            name = engine.name
+            order = engine_orders[name]
+            bars = native_bars.get(name, signal_bars)
+            key = id(bars)
+            if key not in clocks:
+                clocks[key] = align(bars)
+            index, frequency, days, bins, _, first = clocks[key]
+            if frequency is None:
+                raise ValueError("arbiter mode requires a signal timeframe for every engine")
+            if key not in decisions:
+                available = first[bins[first] > 0]
+                current = bins[available]
+                previous = current - 1
+                adjacent = (index.take(current) - index.take(previous)) == pd.Timedelta(minutes=MINUTES[frequency])
+                eligible = adjacent & (days.take(current) == days.take(previous))
+                rows = np.full(len(clock), -1, dtype=int)
+                rows[available[eligible]] = previous[eligible]
+                decisions[key] = rows, bars["close"].to_numpy()
+                decision_ready |= rows >= 0
+            rows, closes = decisions[key]
+            sides = order.entries.to_numpy(dtype=int)
+            risk = _resting_prices(order.risk_points, index, f"{name} risk_points")
+            if np.isnan(risk[sides != 0]).any():
+                raise ValueError(f"{name} risk_points required for each entry")
+            window = None
+            if engine.entry_window is not None:
+                start, end = engine.entry_window
+                window = (clock >= seconds(start)) & (clock <= seconds(end))
+            atr_series = native_atrs.get(name, atr if key == id(signal_bars) else None)
+            atr_key = key, id(atr_series)
+            if atr_key not in expanded_atrs:
+                expanded_atrs[atr_key] = expand(atr_series, f"{name} atr", lag=True, alignment=clocks[key])
+            requests[name] = _EngineReplayOrders(
+                sides, risk, order.reward_r, exit_flags(order.exits, f"{name} exits", index),
+                exit_flags(order.exit_if_unprofitable, f"{name} exit_if_unprofitable", index),
+                rows, closes, window, expanded_atrs[atr_key],
+            )
         entries = _MagnifiedEntries(
-            state, sessions, requests, decision_rows, signal_bars["close"].to_numpy(),
+            state, sessions, requests, decision_ready,
             clock >= seconds(flatten_at), allowed, np.r_[False, sessions[1:] != sessions[:-1]],
             {name: StagedStopManager(stop_configs.get(name, staged_stop_config)) for name in requests},
         )
-        staged = None, None, expand(atr, "atr", lag=True)
+        if session_risk_limits is not None:
+            replay_risk = _ReplayRisk(session_risk_limits, dd_throttle_pct)
+        elif dd_throttle_pct is not None:
+            raise ValueError("drawdown throttling requires session risk limits")
     else:
-        if any(item is not None for item in (engine_orders, flatten_at, engine_stop_configs, no_new_entry_after)):
+        if any(item is not None for item in (engine_orders, flatten_at, engine_stop_configs, no_new_entry_after,
+                                             engine_signal_bars, engine_atrs, session_risk_limits, dd_throttle_pct)):
             raise ValueError("engine orders, entry/flatten times and engine stop configs require an arbiter")
         shifted = _position_targets(signals, signal_index)
         targets[first_minute] = shifted[bucket[first_minute]]
@@ -247,10 +332,10 @@ def backtest_magnified(
             expand(initial_stop_price, "initial_stop_price"),
             expand(atr, "atr", lag=True),
         )
-    return _replay(bars_1m, targets, costs, stops, limits, staged, entries)
+    return _replay(bars_1m, targets, costs, stops, limits, staged, entries, replay_risk)
 
 
-def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
+def _replay(bars, targets, costs, stops, limits, staged=None, entries=None, replay_risk=None):
     trades = []
     trade_engines = []
     bar_pnl = []
@@ -262,12 +347,15 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
     manager, initial, atr = staged if staged is not None else (None, None, None)
     owner = None
     bracket_target = np.nan
+    session_start = 0
 
     def close_trade(i, price, exit_fee):
         nonlocal owner
         gross = side * (price - entry_price) * MULTIPLIER
         cost = fee + exit_fee
         net = gross - cost
+        if replay_risk is not None:
+            replay_risk.losses += int(net < 0)
         trades.append((entry_date, bars.index[i], side, entry_price, price, gross, cost, net))
         if entries is not None:
             trade_engines.append(owner.name)
@@ -284,22 +372,32 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
             close_trade(i - 1, previous_close, fee)
             bar_pnl[-1] -= fee
             side = 0
+        if replay_risk is not None and (i == 0 or entries.new_session[i]):
+            replay_risk.start_session(entries.sessions[i], math.fsum(bar_pnl[session_start:i]))
+            session_start = i
         pnl = side * (opening - previous_close) * MULTIPLIER if side else 0.0
         if entries is not None:
-            row = entries.decision_rows[i]
             if entries.flatten[i]:
                 target = 0
-            elif side and row >= 0:
+            elif side and entries.decision_ready[i]:
                 order = entries.requests[owner.name]
-                if (order.exits is not None and order.exits[row]) or (
+                row = order.decision_rows[i]
+                if row >= 0 and ((order.exits is not None and order.exits[row]) or (
                     order.exit_if_unprofitable is not None and order.exit_if_unprofitable[row]
-                    and side * (entries.decision_close[row] - entry_price) <= 0
-                ):
+                    and side * (order.decision_close[row] - entry_price) <= 0
+                )):
                     target = 0
-            elif not side and row >= 0 and not roll[i] and entries.entry_allowed[i]:
+            elif not side and entries.decision_ready[i] and not roll[i] and entries.entry_allowed[i]:
                 session = entries.sessions[i]
                 if not entries.state.is_blackout(session):
-                    requests = {name: order.sides[row] for name, order in entries.requests.items()}
+                    requests = {}
+                    for name, order in entries.requests.items():
+                        row = order.decision_rows[i]
+                        requests[name] = order.sides[row] if (
+                            row >= 0 and order.sides[row]
+                            and (order.entry_allowed is None or order.entry_allowed[i])
+                            and (replay_risk is None or replay_risk.can_enter(order.risk[row]))
+                        ) else 0
                     owner = entries.state.select(session, requests)
                     if owner is not None:
                         target = requests[owner.name]
@@ -313,7 +411,7 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
                 pnl -= fee
                 if entries is not None:
                     order = entries.requests[owner.name]
-                    risk = order.risk[row]
+                    risk = order.risk[order.decision_rows[i]]
                     manager = entries.stop_managers[owner.name]
                     manager.open_position(side, opening, opening - side * risk)
                     bracket_target = np.nan if order.reward_r is None else opening + side * risk * order.reward_r
@@ -343,7 +441,8 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None):
                 pnl -= exit_fee
                 side = 0
             elif manager is not None:
-                manager.on_bar(high, low, closing, atr[i])
+                current_atr = entries.requests[owner.name].atr if entries is not None else atr
+                manager.on_bar(high, low, closing, current_atr[i])
         if i == len(bars) - 1 and side:
             close_trade(i, closing, fee)
             pnl -= fee
