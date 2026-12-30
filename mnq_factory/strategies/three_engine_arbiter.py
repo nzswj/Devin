@@ -25,8 +25,8 @@ from .vol_channel_breakout import _is_early_close
 FAMILIES = {"PR #15": (BREAKOUT, PULLBACK), "PR #17": (MOMENTUM,), "PR #36": (OPENING,)}
 
 
-def prior_day_regimes(bars_5m: pd.DataFrame) -> pd.DataFrame:
-    """Compute prior-closed-session 20d RTH efficiency and realized volatility."""
+def prior_day_regimes(bars_5m: pd.DataFrame, trend_lookback_sessions: int = 20) -> pd.DataFrame:
+    """Compute RTH efficiency, realized volatility and trend through the prior close."""
     adjusted, raw = dual_price_bars(bars_5m)
     days = session_dates(raw)
     clock = raw.index.tz_convert(EXCHANGE_TZ)
@@ -40,7 +40,14 @@ def prior_day_regimes(bars_5m: pd.DataFrame) -> pd.DataFrame:
     er = close.diff(20).abs() / path.mask(path.eq(0), 1)
     returns = change / raw_close.shift()
     vol = returns.rolling(20).std() * math.sqrt(252)
-    return pd.DataFrame({"er20": er, "ann_vol20": vol}).reindex(days.unique()).ffill().shift()
+    trend = close.diff(trend_lookback_sessions) / raw_close.shift(trend_lookback_sessions)
+    regimes = pd.DataFrame({"er20": er, "ann_vol20": vol, "trend_return": trend}).reindex(days.unique())
+    return regimes.ffill().shift().assign(ann_vol20_observation=regimes["ann_vol20"].shift())
+
+
+def expanding_vol_pause(prior_vol: pd.Series, percentile: float, min_obs: int) -> pd.Series:
+    threshold = prior_vol.expanding(min_periods=min_obs).quantile(percentile).shift()
+    return prior_vol.gt(threshold)
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,10 @@ class ThreeEngineArbiter1m:
     chop_min_er20: float | None = None
     vol_regime_max_ann_vol: float | None = None
     dd_throttle_pct: float | None = None
+    vol_pause_expanding_pct: float | None = None
+    vol_pause_min_obs: int = 60
+    short_require_downtrend: bool = False
+    trend_lookback_sessions: int = 20
 
     def __post_init__(self) -> None:
         if self.max_losses_per_day is not None and (
@@ -77,6 +88,14 @@ class ThreeEngineArbiter1m:
             value = getattr(self, key)
             if value is not None and (not math.isfinite(value) or value <= 0 or (key == "chop_min_er20" and value > 1)):
                 raise ValueError(f"invalid {key}")
+        if self.vol_pause_expanding_pct is not None and not 0 <= self.vol_pause_expanding_pct <= 1:
+            raise ValueError("vol_pause_expanding_pct must be between 0 and 1")
+        for key in ("vol_pause_min_obs", "trend_lookback_sessions"):
+            value = getattr(self, key)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{key} must be a positive integer")
+        if type(self.short_require_downtrend) is not bool:
+            raise ValueError("short_require_downtrend must be a boolean")
 
     def prepare(self, bars_1m: pd.DataFrame) -> ThreeEngineSignals:
         bars_15m, bars_5m = (aggregate_minutes(bars_1m, tf) for tf in ("15m", "5m"))
@@ -90,7 +109,8 @@ class ThreeEngineArbiter1m:
         )
         orders, atr_15m = dual.orders(bars_15m)
         orders[OPENING], atr_5m = opening.orders(bars_5m)
-        return ThreeEngineSignals(bars_15m, bars_5m, orders, atr_15m, atr_5m, prior_day_regimes(bars_5m))
+        regimes = prior_day_regimes(bars_5m, self.trend_lookback_sessions)
+        return ThreeEngineSignals(bars_15m, bars_5m, orders, atr_15m, atr_5m, regimes)
 
     def run(self, bars_1m: pd.DataFrame, roll_sessions, costs: Costs = Costs()) -> BacktestResult:
         return self.replay(bars_1m, self.prepare(bars_1m), roll_sessions, costs)
@@ -98,6 +118,19 @@ class ThreeEngineArbiter1m:
     def replay(self, bars_1m: pd.DataFrame, signals: ThreeEngineSignals, roll_sessions,
                costs: Costs = Costs()) -> BacktestResult:
         orders = dict(signals.orders)
+        if self.vol_pause_expanding_pct is not None or self.short_require_downtrend:
+            pause = (expanding_vol_pause(signals.regimes["ann_vol20_observation"], self.vol_pause_expanding_pct,
+                                         self.vol_pause_min_obs)
+                     if self.vol_pause_expanding_pct is not None else None)
+            non_downtrend = signals.regimes["trend_return"].ge(0) if self.short_require_downtrend else None
+            for name, order in orders.items():
+                days = session_dates(signals.bars_5m if name == OPENING else signals.bars_15m)
+                entries = order.entries
+                if pause is not None:
+                    entries = entries.mask(days.map(pause).fillna(False), 0)
+                if non_downtrend is not None:
+                    entries = entries.mask(entries.lt(0) & days.map(non_downtrend).fillna(False), 0)
+                orders[name] = replace(order, entries=entries)
         if self.chop_min_er20 is not None:
             chop = session_dates(signals.bars_15m).map(signals.regimes["er20"]) < self.chop_min_er20
             for name in (BREAKOUT, MOMENTUM):
