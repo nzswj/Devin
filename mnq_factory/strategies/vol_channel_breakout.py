@@ -14,7 +14,7 @@ import math
 
 import pandas as pd
 
-from ..data import session_dates, validate_bars
+from ..data import contract_switches, session_dates, validate_bars
 from ..intraday import EXCHANGE_TZ
 from ..strategy import Strategy, register_strategy
 
@@ -82,7 +82,9 @@ class VolChannelBreakout(Strategy):
             raise ValueError("vol_channel_breakout requires 15m intraday bars")
         validate_bars(bars)
         utc = bars.index.tz_convert("UTC")
-        if not utc.equals(utc.floor("15min")):
+        off_grid = utc != utc.floor("15min")
+        switches = contract_switches(bars)
+        if off_grid.any() and (switches is None or not switches.to_numpy()[off_grid].all()):
             raise ValueError("vol_channel_breakout requires 15m-aligned timestamps")
         for key in ("atr_window", "ema_window"):
             value = params[key]

@@ -13,6 +13,7 @@ from mnq_factory.intraday import DatabentoProvider, LocalFileProvider, fetch_int
 from mnq_factory.metrics import out_of_sample, yearly_capital
 from mnq_factory.scorecard import score
 from mnq_factory.strategies import BaselineDonchian
+from mnq_factory.strategies.vol_channel_breakout import VolChannelBreakout
 
 
 def minute_history(timestamps, prices=None):
@@ -145,6 +146,21 @@ def test_gzipped_five_minute_input_supports_native_and_coarser_bars(tmp_path):
     assert fetch_intraday(provider, day, day, "15m").volume.tolist() == [6]
     with pytest.raises(ValueError, match="cannot upsample"):
         fetch_intraday(provider, day, day, "1m")
+
+
+def test_vol_channel_scores_mid_bucket_roll_without_moving_contract_prices(tmp_path):
+    path = tmp_path / "mid-roll.csv"
+    timestamps = pd.date_range("2026-03-16 14:00Z", periods=30, freq="min")
+    minute_history(timestamps).assign(symbol=["old"] * 7 + ["new"] * 23).to_csv(path, index=False)
+    day = date(2026, 3, 16)
+    bars = fetch_intraday(LocalFileProvider(path), day, day, "15m")
+    assert bars.index.tolist() == timestamps[[0, 7, 15]].tolist()
+    assert bars.symbol.tolist() == ["old", "new", "new"]
+    assert bars.open.tolist() == [100, 107, 115]
+    assert bars.close.tolist() == [107, 115, 130]
+    assert score(bars, VolChannelBreakout()).to_dict()["roll_jumps"] == 1
+    with pytest.raises(ValueError, match="15m-aligned"):
+        VolChannelBreakout().generate_signals(bars.assign(symbol="old"), VolChannelBreakout.default_params)
 
 
 def test_databento_requests_continuous_symbols_and_caches(tmp_path, monkeypatch):
