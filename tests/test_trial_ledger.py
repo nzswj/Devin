@@ -33,6 +33,21 @@ def test_concurrent_waves_do_not_overwrite_trials(tmp_path):
     assert TrialLedger(path).total_trials == 40
 
 
+def test_bootstrap_and_wave_limit_preserve_cumulative_count(tmp_path):
+    ledger = TrialLedger(tmp_path / "trials.json")
+    prior = [{"wave_id": "PR #15", "trials": 120}, {"wave_id": "PR #17", "trials": 105}]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(ledger.seed_if_empty, (prior,) * 8))
+    assert ledger.total_trials == 225
+    assert ledger.wave_trials("track") == 0
+    ledger.record_wave("track", "strategy", 12, wave_limit=20)
+    ledger.seed_if_empty(prior)
+    with pytest.raises(ValueError, match="20-trial limit"):
+        ledger.record_wave("track", "strategy", 9, wave_limit=20)
+    assert ledger.wave_trials("track") == 12
+    assert ledger.total_trials == 237
+
+
 def test_rejects_invalid_trials_and_preserves_bad_file(tmp_path):
     path = tmp_path / "trials.json"
     ledger = TrialLedger(path)
