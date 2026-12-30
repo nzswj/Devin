@@ -84,7 +84,8 @@ class VolChannelBreakout(Strategy):
         utc = bars.index.tz_convert("UTC")
         off_grid = utc != utc.floor("15min")
         switches = contract_switches(bars)
-        if off_grid.any() and (switches is None or not switches.to_numpy()[off_grid].all()):
+        rolls = switches.to_numpy() if switches is not None else [False] * len(bars)
+        if off_grid.any() and (switches is None or not rolls[off_grid].all()):
             raise ValueError("vol_channel_breakout requires 15m-aligned timestamps")
         for key in ("atr_window", "ema_window"):
             value = params[key]
@@ -108,8 +109,8 @@ class VolChannelBreakout(Strategy):
         targets = []
         position = 0
         entry_price = entry_atr = day_open = session = None
-        for day, minute, (opening, high, low, close), (prev_close, atr, ema) in zip(
-            prior.index, minutes, rows, daily_rows
+        for day, minute, roll, (opening, high, low, close), (prev_close, atr, ema) in zip(
+            prior.index, minutes, rolls, rows, daily_rows
         ):
             new_session = day != session
             if new_session:
@@ -126,7 +127,7 @@ class VolChannelBreakout(Strategy):
                 position = 0
                 entry_price = None
             elif position:
-                if entry_price is None:
+                if entry_price is None or roll:
                     entry_price, entry_atr = opening, atr
                 if position == 1:
                     exit_position = (
