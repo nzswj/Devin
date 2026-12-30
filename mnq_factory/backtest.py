@@ -62,6 +62,30 @@ class _EngineReplayOrders:
     decision_close: np.ndarray
     entry_allowed: np.ndarray | None
     atr: np.ndarray
+    fixed: "_FixedReplayBracket | None"
+
+
+@dataclass(frozen=True)
+class _FixedReplayBracket:
+    stops: np.ndarray
+    targets: np.ndarray | None
+    min_reward_r: float
+    max_reward_r: float
+
+    def at_open(self, row: int, side: int, opening: float, reward_r: float | None):
+        stop = self.stops[row]
+        risk = side * (opening - stop)
+        if not risk > 0:
+            return None
+        if self.targets is None:
+            reward = math.floor(risk * reward_r / TICK_SIZE + 1e-9) * TICK_SIZE
+            target = opening + side * reward
+        else:
+            target = self.targets[row]
+            reward = side * (target - opening)
+        if self.min_reward_r * risk <= reward <= self.max_reward_r * risk:
+            return stop, target
+        return None
 
 
 @dataclass(frozen=True)
@@ -184,7 +208,7 @@ def backtest_magnified(
 
     In arbiter mode use fresh entry requests instead of persistent targets.
     Each request is eligible once, at the next consecutive bucket's open.
-    Brackets are set from the actual fill. Entry and flatten deadlines are
+    Brackets are set or validated at the actual fill. Entry and flatten deadlines are
     independent ET times; owner exit requests execute at the next bucket open.
     Engines may use their own native bucket clock and ATR in the same replay.
     Counter-trend sides are indexed by execution session and affect only
@@ -257,8 +281,11 @@ def backtest_magnified(
             not isinstance(config, StagedStopConfig) for config in stop_configs.values()
         ):
             raise ValueError("engine_stop_configs must map registered engines to StagedStopConfig values")
-        if staged_stop_config is None and engine_orders.keys() - stop_configs.keys():
-            raise ValueError("arbiter mode requires staged stops for every engine")
+        staged_names = {name for name, order in engine_orders.items() if order.fixed_bracket is None}
+        if staged_stop_config is None and staged_names - stop_configs.keys():
+            raise ValueError("arbiter mode requires staged stops for engines without fixed brackets")
+        if stop_configs.keys() - staged_names:
+            raise ValueError("fixed brackets cannot use engine staged stops")
 
         def exit_flags(flags, name, index):
             if flags is None:
@@ -302,7 +329,17 @@ def backtest_magnified(
             rows, closes = decisions[key]
             sides = order.entries.to_numpy(dtype=int)
             risk = _resting_prices(order.risk_points, index, f"{name} risk_points")
-            if np.isnan(risk[sides != 0]).any():
+            bracket = order.fixed_bracket
+            fixed = None
+            if bracket is not None:
+                fixed_stops = _resting_prices(bracket.stop, index, f"{name} fixed stops")
+                fixed_targets = (_resting_prices(bracket.target, index, f"{name} fixed targets")
+                                 if bracket.target is not None else None)
+                if any(np.isnan(levels[sides != 0]).any()
+                       for levels in (fixed_stops, fixed_targets) if levels is not None):
+                    raise ValueError(f"{name} fixed bracket required for each entry")
+                fixed = _FixedReplayBracket(fixed_stops, fixed_targets, bracket.min_reward_r, bracket.max_reward_r)
+            elif np.isnan(risk[sides != 0]).any():
                 raise ValueError(f"{name} risk_points required for each entry")
             window = None
             if engine.entry_window is not None:
@@ -315,9 +352,9 @@ def backtest_magnified(
             requests[name] = _EngineReplayOrders(
                 sides, risk, order.reward_r, exit_flags(order.exits, f"{name} exits", index),
                 exit_flags(order.exit_if_unprofitable, f"{name} exit_if_unprofitable", index),
-                rows, closes, window, expanded_atrs[atr_key],
+                rows, closes, window, expanded_atrs[atr_key], fixed,
             )
-        managers = {name: stop_configs.get(name, staged_stop_config) for name in requests}
+        managers = {name: stop_configs.get(name, staged_stop_config) for name in staged_names}
         counter_stops = {}
         counter_sides = None
         if counter_trend_side is not None:
@@ -369,7 +406,7 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None, repl
     switches = contract_switches(bars)
     manager, initial, atr = staged if staged is not None else (None, None, None)
     owner = None
-    bracket_target = np.nan
+    bracket_stop = bracket_target = np.nan
     session_start = 0
 
     def close_trade(i, price, exit_fee):
@@ -414,13 +451,24 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None, repl
                 session = entries.sessions[i]
                 if not entries.state.is_blackout(session):
                     requests = {}
+                    fixed_brackets = {}
                     for name, order in entries.requests.items():
                         row = order.decision_rows[i]
-                        requests[name] = order.sides[row] if (
-                            row >= 0 and order.sides[row]
-                            and (order.entry_allowed is None or order.entry_allowed[i])
-                            and (replay_risk is None or replay_risk.can_enter(order.risk[row]))
-                        ) else 0
+                        requests[name] = 0
+                        if row < 0 or not order.sides[row] or (
+                            order.entry_allowed is not None and not order.entry_allowed[i]
+                        ):
+                            continue
+                        requested = order.sides[row]
+                        risk = order.risk[row]
+                        if order.fixed is not None:
+                            levels = order.fixed.at_open(row, requested, opening, order.reward_r)
+                            if levels is None:
+                                continue
+                            fixed_brackets[name] = levels
+                            risk = abs(opening - levels[0]) + 2 * fee / MULTIPLIER
+                        if replay_risk is None or replay_risk.can_enter(risk):
+                            requests[name] = requested
                     owner = entries.state.select(session, requests)
                     if owner is not None:
                         target = requests[owner.name]
@@ -434,27 +482,37 @@ def _replay(bars, targets, costs, stops, limits, staged=None, entries=None, repl
                 pnl -= fee
                 if entries is not None:
                     order = entries.requests[owner.name]
-                    risk = order.risk[order.decision_rows[i]]
-                    bracket_target = np.nan if order.reward_r is None else opening + side * risk * order.reward_r
-                    if entries.counter_trend_side is not None and entries.counter_trend_side[i] == side:
-                        manager = entries.counter_trend_stops[owner.name]
-                        risk *= entries.counter_trend_scale
+                    if order.fixed is not None:
+                        manager = None
+                        bracket_stop, bracket_target = fixed_brackets[owner.name]
                     else:
-                        manager = entries.stop_managers[owner.name]
-                    manager.open_position(side, opening, opening - side * risk)
+                        bracket_stop = np.nan
+                        risk = order.risk[order.decision_rows[i]]
+                        bracket_target = np.nan if order.reward_r is None else opening + side * risk * order.reward_r
+                        if entries.counter_trend_side is not None and entries.counter_trend_side[i] == side:
+                            manager = entries.counter_trend_stops[owner.name]
+                            risk *= entries.counter_trend_scale
+                        else:
+                            manager = entries.stop_managers[owner.name]
+                        manager.open_position(side, opening, opening - side * risk)
                     entries.state.record_fill(owner, session)
                 elif manager is not None:
                     manager.open_position(side, opening, initial[i])
         if side:
             if entries is not None:
                 limit = bracket_target
+                if not np.isnan(bracket_stop):
+                    stop = bracket_stop
             if manager is not None:
                 stop = manager.active_stop if np.isnan(stop) else (
                     max(stop, manager.active_stop) if side == 1 else min(stop, manager.active_stop)
                 )
             stop_hit = low <= stop if side == 1 else high >= stop
             limit_hit = high >= limit if side == 1 else low <= limit
-            if stop_hit:
+            fixed_limit_at_open = not np.isnan(bracket_stop) and side * (opening - limit) >= 0
+            if fixed_limit_at_open:
+                fill, exit_fee = opening, fee
+            elif stop_hit:
                 trigger = min(opening, stop) if side == 1 else max(opening, stop)
                 fill = trigger - side * slippage
                 exit_fee = costs.commission_per_side

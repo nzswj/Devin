@@ -101,18 +101,38 @@ class ArbiterResult:
 
 
 @dataclass(frozen=True)
+class FixedBracket:
+    """Signal-bar stop and optional absolute target, validated at the next open."""
+
+    stop: pd.Series
+    target: pd.Series | None = None
+    min_reward_r: float = 1.5
+    max_reward_r: float = 2.5
+
+    def __post_init__(self) -> None:
+        if not (0 < self.min_reward_r <= self.max_reward_r < math.inf):
+            raise ValueError("fixed bracket requires finite, positive, ordered reward bounds")
+
+
+@dataclass(frozen=True)
 class EngineOrders:
     """Fresh close-of-bar entries and optional owner exits at the next bucket open."""
 
     entries: pd.Series
-    risk_points: pd.Series
+    risk_points: pd.Series | None
     reward_r: float | None
     exits: pd.Series | None = None
     exit_if_unprofitable: pd.Series | None = None
+    fixed_bracket: FixedBracket | None = None
 
     def __post_init__(self) -> None:
         if self.reward_r is not None and (not math.isfinite(self.reward_r) or self.reward_r <= 0):
             raise ValueError("reward_r must be finite and positive")
+        if self.fixed_bracket is not None:
+            if self.risk_points is not None or (self.fixed_bracket.target is None) == (self.reward_r is None):
+                raise ValueError("fixed bracket needs a stop and exactly one target or reward_r")
+            if self.exits is not None or self.exit_if_unprofitable is not None:
+                raise ValueError("fixed brackets do not accept signal exits")
 
 
 class _ArbiterState:
