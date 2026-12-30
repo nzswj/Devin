@@ -73,6 +73,25 @@ def test_run_registers_fixed_grid_and_emits_is_only_empty_trade_scorecard(releas
         runner.run(release, release, ledger)
 
 
+@pytest.mark.parametrize("seeded", [False, True])
+def test_run_rejects_work_file_before_mutating_ledger(release, seeded):
+    ledger = TrialLedger(release / "ledger.json")
+    if seeded:
+        ledger.seed_if_empty(runner.HISTORY)
+        original = ledger.path.read_bytes()
+    work = release / "not-a-directory"
+    work.write_text("keep me", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        runner.run(release, work, ledger)
+
+    if seeded:
+        assert ledger.path.read_bytes() == original
+    else:
+        assert not ledger.path.exists()
+    assert work.read_text(encoding="utf-8") == "keep me"
+
+
 def test_is_screen_requires_measurable_v1_2_bars_and_hard_gates():
     passing = dict(annual_return=0.36, max_drawdown=0.18, return_drawdown=2, pf=1.8, stress_pf=1.5,
                    sharpe=1.9, dsr=0.96, recovery_days=120, trade_cost_multiple=6, trade_count=400,

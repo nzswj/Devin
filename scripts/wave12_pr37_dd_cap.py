@@ -131,6 +131,7 @@ def run(root, work, ledger):
     configs = tuple(grid())
     if not 0 < len(set(configs)) == len(configs) <= MAX_TRIALS:
         raise ValueError("expected a distinct grid of at most 12 trials")
+    work.mkdir(parents=True, exist_ok=True)
     ledger.seed_if_empty(HISTORY)
     if ledger.wave_trials(WAVE) or ledger.total_trials != OPENING_M:
         raise ValueError("Wave 12 requires the original M=263 ledger and must not be repeated")
@@ -157,7 +158,6 @@ def _evaluate_registered(configs, minutes, signals, capital, rolls, work, total)
         rows.append(dict(trial=trial, parameters=asdict(config), metrics=metrics,
                          is_failures=is_screen(metrics), wave_target=meets_wave_target(metrics)))
         print(f"Completed IS trial {trial}/{len(configs)}", flush=True)
-    work.mkdir(parents=True, exist_ok=True)
     report = dict(N_wave=len(rows), opening_M=OPENING_M, M=total, oos_evaluated=False, trials=rows)
     (work / "is-scorecard.json").write_text(json.dumps(_json_value(report), indent=2, allow_nan=False) + "\n",
                                             encoding="utf-8")
