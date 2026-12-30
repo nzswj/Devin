@@ -28,7 +28,8 @@ LOCKED_M = 275
 CONFIG = replace(wave.BASELINE, breakout_stop_atr=2.50, pullback_stop_atr=1.55, momentum_stop_atr=0.12)
 PLATEAU_WAVE = "wave12-trial11-v12-plateau"
 AXES = ("breakout_stop_atr", "pullback_stop_atr", "momentum_stop_atr", "vol_max", "momentum_stage_r")
-HOLDOUT_START = date(2024, 1, 1)
+HOLDOUT_START = date(2024, 1, 2)
+HOLDOUT_MIN_END = date(2026, 11, 27)
 TRADEIFY_CSV = Path(__file__).resolve().parents[1] / "mnq_factory" / "tradeify-v13-raw.csv"
 
 
@@ -83,13 +84,14 @@ def _load_holdout(root):
 
 
 def _holdout_results(full, rolls):
-    boundary = pd.Timestamp(HOLDOUT_START)
-    holdout = full.loc[session_dates(full) >= boundary]
-    if holdout.empty or holdout["session"].iloc[-1].year != 2026:
-        raise ValueError("expected a holdout with data through 2026")
+    is_end = pd.Timestamp(wave.IS[1])
+    holdout = full.loc[session_dates(full) > is_end]
+    sessions = session_dates(holdout)
+    if holdout.empty or sessions[0].date() != HOLDOUT_START or sessions[-1].date() < HOLDOUT_MIN_END:
+        raise ValueError(f"expected a holdout starting {HOLDOUT_START} and ending on or after {HOLDOUT_MIN_END}")
     signals = aggregate_minutes(full, "15m")
     orders, atr = CONFIG.orders(signals)
-    holdout_signals = signals.loc[session_dates(signals) >= boundary]
+    holdout_signals = signals.loc[session_dates(signals) > is_end]
     idx = holdout_signals.index
     holdout_orders = {
         name: replace(order, entries=order.entries.loc[idx], risk_points=order.risk_points.loc[idx],
@@ -229,7 +231,8 @@ def run(root, work, ledger, comparison=TRADEIFY_CSV):
         raise ValueError("locked Trial 11 no longer passes IS at the audited cumulative count")
     with lock.open("x", encoding="utf-8") as file:
         json.dump(dict(trial=TRIAL, parameters=asdict(CONFIG), locked_M=LOCKED_M, cumulative_M=final_m,
-                       holdout_start=HOLDOUT_START.isoformat()), file, indent=2)
+                       holdout_start=HOLDOUT_START.isoformat(), holdout_min_end=HOLDOUT_MIN_END.isoformat()),
+                  file, indent=2)
     full, rolls = _load_holdout(root)
     holdout, after_results = _holdout_results(full, rolls)
     combined = tuple(_combine(before, after) for before, after in zip(before_results, after_results))

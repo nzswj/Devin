@@ -2,9 +2,11 @@ from datetime import date
 from gzip import open as gzip_open
 import json
 
+import pandas as pd
 import pytest
 
 from mnq_factory.trial_ledger import TrialLedger
+from scripts import wave12_certify_v12 as certify
 from scripts import wave12_pr37_dd_cap as runner
 
 
@@ -26,6 +28,29 @@ def test_load_never_parses_holdout(release):
     provider = runner._ISFileProvider(release / "mnq_1m_2020_2026.csv.gz")
     with pytest.raises(ValueError, match="only the fixed IS dates"):
         provider.load(runner.IS[0], date(2024, 1, 2))
+
+
+@pytest.mark.parametrize("dates", [
+    ["2023-12-29", "2024-01-02", "2026-01-05"],
+    ["2023-12-29", "2024-01-03", "2026-11-27"],
+    ["2023-12-29"],
+])
+def test_certification_rejects_incomplete_oos_dates(dates):
+    full = pd.DataFrame({"session": pd.to_datetime(dates)})
+    with pytest.raises(ValueError, match="starting 2024-01-02 and ending on or after 2026-11-27"):
+        certify._holdout_results(full, ())
+
+
+@pytest.mark.parametrize("end", ["2026-11-27", "2026-11-30"])
+def test_certification_accepts_oos_through_the_required_end(end):
+    sessions = pd.to_datetime(["2023-12-29", "2024-01-02", end])
+    index = sessions.tz_localize("UTC") + pd.Timedelta(hours=15)
+    full = pd.DataFrame(dict(session=sessions, open=100., high=101., low=99., close=100., volume=1),
+                        index=index)
+    full.attrs["timeframe"] = "1m"
+    holdout, results = certify._holdout_results(full, ())
+    assert holdout.index.equals(index[1:])
+    assert all(result.daily_pnl.index.equals(sessions[1:]) for result in results)
 
 
 def test_run_registers_fixed_grid_and_emits_is_only_empty_trade_scorecard(release):
